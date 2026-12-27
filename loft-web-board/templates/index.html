@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>NoteBoard Pro — Infinite Interactive Whiteboard</title>
+  <title>NoteBoard Pro — Instant Interactive Whiteboard</title>
   <link rel="stylesheet" href="/static/style.css" />
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -15,9 +15,9 @@
   <div id="landingScreen" class="landing-screen">
     <canvas id="bgNeuronCanvas"></canvas>
     <div class="landing-card">
-      <div class="brand-badge">LOFT NOTE INFINITE EDITION</div>
+      <div class="brand-badge">LOFT NOTE WEB EDITION</div>
       <h1>NoteBoard <span>Pro</span></h1>
-      <p class="subtitle">Zero setup. Infinite canvas, AI auto-shapes, PDF/PPT/DOCX import, and instant 4-digit PIN phone sync.</p>
+      <p class="subtitle">Zero setup. Click start to teach, draw on an infinite board, import PDF/PPT/DOCX, and sync with your phone in real time.</p>
 
       <input type="text" id="teacherNameInput" class="clean-input" placeholder="Your Name / Subject (Optional)" maxlength="28" />
       <button id="btnLetsStart" class="btn-start-main">Let's Start →</button>
@@ -31,7 +31,7 @@
       <div id="landingError" class="error-text"></div>
     </div>
 
-    <button id="hiddenAdminDot" class="hidden-admin-dot" title="v4.0"></button>
+    <button id="hiddenAdminDot" class="hidden-admin-dot" title="v3.7"></button>
   </div>
 
   <!-- ================= HIDDEN ADMIN LOGIN MODAL ================= -->
@@ -98,15 +98,14 @@
       <button onclick="exitToAdminDashboard()">← Exit to Admin Panel</button>
     </div>
 
-    <!-- TOP-RIGHT HUD (AI AUTO-SHAPE TOGGLE + SPLIT + REC + CLOCK) -->
+    <!-- TOP-RIGHT HUD -->
     <div class="top-right-hud">
-      <button class="hud-btn ai-btn active" id="btnAiShapeHud" onclick="toggleAiAutoShape()" title="AI Auto-Shape Prediction (Circle, Line, Triangle, Rect)">✨ AI Shape: ON</button>
       <button class="hud-btn" id="btnSplitScreen" onclick="toggleSplitScreen()" title="Split-Screen Dual Board">◫ Split</button>
       <button class="hud-btn" id="btnRecord" onclick="toggleLectureRecord()" title="Record Lecture Video + Voice">⏺ Rec</button>
       <span id="liveClock" class="live-clock">00:00</span>
     </div>
 
-    <!-- COLLAPSIBLE LEFT CIRCLE BUTTON -->
+    <!-- CLEAN COLLAPSIBLE LEFT CIRCLE MENU -->
     <div class="left-fab-wrap">
       <button id="leftFabCircle" class="left-fab-circle" onclick="toggleLeftCircleMenu()" title="Board Mode">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -124,7 +123,14 @@
       </div>
     </div>
 
-    <!-- MAIN STAGE (TRUE INFINITE VIEWPORT) -->
+    <!-- QUICK ZOOM IN / OUT / RESET PILL -->
+    <div class="zoom-pill" title="Zoom Controls (or 2-Finger Pinch / Mouse Wheel)">
+      <button onclick="zoomStep(-0.15)" title="Zoom Out">−</button>
+      <button class="zoom-readout" id="zoomQuickLbl" onclick="resetView()" title="Reset to 100% & Center">100%</button>
+      <button onclick="zoomStep(0.15)" title="Zoom In">+</button>
+    </div>
+
+    <!-- MAIN STAGE -->
     <div id="stageContainer" class="stage-container">
       <div id="splitLeftPane" class="split-left-pane hidden">
         <div class="split-header">
@@ -162,11 +168,14 @@
 
         <div id="widgetsLayer" class="widgets-layer"></div>
 
-        <!-- Always-Handy Floating Zoom Pill (Zoom Out / Reset 100% / Zoom In / Fit) -->
-        <div class="zoom-pill" id="zoomPill">
-          <button onclick="zoomBy(0.85)" title="Zoom Out (−)">−</button>
-          <button class="zoom-val" id="zoomPillVal" onclick="resetView()" title="Reset Zoom & Center">100%</button>
-          <button onclick="zoomBy(1.18)" title="Zoom In (+)">+</button>
+        <!-- Roaming Mini-Map -->
+        <div id="roamMiniMap" class="roam-minimap hidden">
+          <div class="roam-head"><span>Infinite Canvas</span><span id="zoomPct">100%</span></div>
+          <input type="range" id="zoomSlider" min="15" max="500" value="100" oninput="setZoom(this.value)" />
+          <div class="roam-btns">
+            <button onclick="resetView()">Center 100%</button>
+            <button onclick="toggleRoamMap(false)">✕</button>
+          </div>
         </div>
       </div>
     </div>
@@ -186,7 +195,7 @@
       <button class="dock-btn" data-tool="eraser" onclick="onEraserBtnClick()" title="Precision Eraser (Alt+E)">🧽<span>Eraser</span></button>
       <button class="dock-btn" data-tool="shape" onclick="onShapeBtnClick()" title="2D & 3D Shapes">⬡<span>Shape</span></button>
       <button class="dock-btn" data-tool="text" onclick="onTextBtnClick()" title="Text & Ink-to-Text">T<span>Text</span></button>
-      <button class="dock-btn" data-tool="roam" onclick="setTool('roam')" title="Drag Infinite Canvas (Space+Drag or 2 Fingers)">✋<span>Pan</span></button>
+      <button class="dock-btn" data-tool="roam" onclick="setTool('roam')" title="Roam / Pan & Zoom">✋<span>Roam</span></button>
       <button class="dock-btn" onclick="undo()" title="Undo (Ctrl+Z)">↶<span>Undo</span></button>
       <button class="dock-btn" onclick="redo()" title="Redo (Ctrl+Y)">↷<span>Redo</span></button>
     </div>
@@ -215,7 +224,7 @@
       </div>
     </div>
 
-    <!-- ================= PEN & INK PANEL (SVG PENS + AI AUTO-SHAPE + CIRCLE PALETTE) ================= -->
+    <!-- ================= PEN & INK PANEL ================= -->
     <div id="penPanel" class="floating-panel tool-panel hidden">
       <div class="panel-title">
         <span>Pen & Ink</span>
@@ -223,13 +232,6 @@
         <button onclick="closePopups()">✕</button>
       </div>
       <div class="pen-svg-grid" id="penSvgGrid"></div>
-
-      <div class="ai-toggle-row">
-        <label class="ai-switch-label">
-          <input type="checkbox" id="aiShapeCheck" checked onchange="setAiAutoShape(this.checked)" />
-          <span>✨ AI Auto-Shape (Circle, Line, Triangle, Rect)</span>
-        </label>
-      </div>
 
       <div class="slider-group">
         <div class="slider-row">
@@ -265,7 +267,7 @@
       </div>
       <div class="slider-row">
         <label>Eraser Size <b id="eraserSizeLbl">26</b>px</label>
-        <input type="range" min="8" max="100" value="26" oninput="setEraserSize(this.value)" />
+        <input type="range" min="8" max="90" value="26" oninput="setEraserSize(this.value)" />
       </div>
       <div class="slide-clear-wrap">
         <label>Slide to Clear Full Page →</label>
@@ -276,7 +278,7 @@
     <!-- ================= SHAPES & 3D PANEL ================= -->
     <div id="shapePanel" class="floating-panel tool-panel wide hidden">
       <div class="panel-title"><span>Shapes & 3D Geometry</span><button onclick="closePopups()">✕</button></div>
-      <div class="sub-label">2D Planar & AI Smart</div>
+      <div class="sub-label">2D Planar & Smart</div>
       <div class="shape-svg-grid" id="shape2dGrid"></div>
       <div class="sub-label">Lines & Vectors</div>
       <div class="shape-svg-grid" id="shapeLineGrid"></div>

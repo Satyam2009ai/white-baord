@@ -94,7 +94,7 @@ body { background: var(--bg-dark); color: var(--text); overflow: hidden; height:
 .live-clock { background: var(--glass); padding: 7px 12px; border-radius: 10px; font-weight: 700; font-size: 14px; border: 1px solid var(--border); }
 @keyframes pulse { 50% { opacity: .65; } }
 
-/* ---------- COLLAPSIBLE LEFT CIRCLE BUTTON (HIDE/SHOW ON TAP) ---------- */
+/* ---------- COLLAPSIBLE LEFT CIRCLE BUTTON ---------- */
 .left-fab-wrap {
   position: fixed; left: 12px; top: 50%; transform: translateY(-50%); z-index: 195;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -121,6 +121,23 @@ body { background: var(--bg-dark); color: var(--text); overflow: hidden; height:
 .fab-item.active { background: var(--accent); color: #fff; }
 .fab-item:hover:not(.active) { background: rgba(255,255,255,0.1); }
 
+/* ---------- FLOATING INFINITE CANVAS ZOOM PILL ---------- */
+.zoom-pill {
+  position: fixed; right: 12px; bottom: 72px; z-index: 205;
+  display: flex; align-items: center; gap: 2px;
+  background: var(--glass); backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 240, 255, 0.35); border-radius: 99px;
+  padding: 3px 5px; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+}
+.zoom-pill button {
+  background: transparent; color: #fff; border: none;
+  min-width: 28px; height: 28px; border-radius: 99px;
+  font-size: 16px; font-weight: 800; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.zoom-pill button:hover { background: rgba(0, 240, 255, 0.18); color: var(--neon); }
+.zoom-pill .zoom-readout { font-size: 12px; min-width: 46px; color: var(--neon); }
+
 /* ---------- STAGE & CANVAS ---------- */
 .stage-container { display: flex; width: 100vw; height: 100vh; }
 .split-left-pane { width: 42vw; height: 100vh; background: #0f172a; border-right: 2px solid var(--neon); display: flex; flex-direction: column; z-index: 100; padding-top: 56px; padding-bottom: 70px; }
@@ -132,7 +149,7 @@ body { background: var(--bg-dark); color: var(--text); overflow: hidden; height:
 
 .canvas-viewport { position: relative; flex: 1; height: 100vh; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #111; }
 .desktop-share-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 1; pointer-events: none; }
-#mainCanvas, #overlayCanvas { position: absolute; width: 100%; height: 100%; touch-action: none; }
+#mainCanvas, #overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #mainCanvas { z-index: 2; }
 #overlayCanvas { z-index: 3; pointer-events: none; }
 .cursors-layer, .widgets-layer { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
@@ -185,7 +202,6 @@ body { background: var(--bg-dark); color: var(--text); overflow: hidden; height:
 .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; font-size: 12px; color: #cbd5e1; }
 .slider-row input[type="range"] { flex: 1; accent-color: var(--neon); }
 
-/* Round Circular Color Swatches */
 .circle-palette { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding-top: 4px; }
 .c-swatch {
   width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.22);
@@ -219,7 +235,7 @@ body { background: var(--bg-dark); color: var(--text); overflow: hidden; height:
 .slide-clear-wrap { background: #162238; padding: 10px; border-radius: 10px; margin-top: 8px; font-size: 12px; }
 .slide-clear-wrap input { width: 100%; margin-top: 6px; accent-color: var(--danger); }
 
-/* ---------- TREASURE CHEST VISUAL CARDS (NO CLUTTERED TEXT) ---------- */
+/* ---------- TREASURE CHEST VISUAL CARDS ---------- */
 .chest-tabs { display: flex; gap: 6px; margin-bottom: 12px; }
 .chest-tabs button { flex: 1; background: #162238; color: #cbd5e1; border: 1px solid var(--border); padding: 8px; border-radius: 10px; cursor: pointer; font-size: 17px; }
 .chest-tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -245,7 +261,6 @@ body { background: var(--bg-dark); color: var(--text); overflow: hidden; height:
 .widget-head button { background: none; border: none; color: #f87171; cursor: pointer; font-size: 15px; font-weight: 900; }
 .widget-body { padding: 12px; font-size: 13px; }
 
-/* Pro Mini Scientific Calculator */
 .sci-calc { width: 292px; }
 .sci-screen { background: #07101f; border: 1px solid rgba(0,240,255,0.28); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; text-align: right; }
 .sci-expr { font-size: 12px; color: #94a3b8; min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -292,7 +307,7 @@ body { background: var(--bg-dark); color: var(--text); overflow: hidden; height:
 .ppt-bar { position: fixed; top: 60px; left: 50%; transform: translateX(-50%); z-index: 230; background: #0f172a; border: 1px solid var(--neon); padding: 6px 12px; border-radius: 99px; display: flex; gap: 8px; align-items: center; font-size: 12px; }
 .ppt-bar button { background: #1e293b; color: #fff; border: none; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
 
-.roam-minimap { position: fixed; right: 14px; bottom: 80px; z-index: 220; background: #0f172a; border: 1px solid var(--neon); padding: 10px; border-radius: 12px; width: 185px; }
+.roam-minimap { position: fixed; right: 12px; bottom: 118px; z-index: 220; background: #0f172a; border: 1px solid var(--neon); padding: 10px; border-radius: 12px; width: 185px; }
 .roam-head, .roam-btns { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
 .roam-btns button { background: #1e293b; color: #fff; border: none; padding: 4px 9px; border-radius: 6px; cursor: pointer; }
 .resource-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -304,5 +319,5 @@ body { background: var(--bg-dark); color: var(--text); overflow: hidden; height:
   .top-right-hud .live-clock { display: none; }
 }
 @media print {
-  .dock, .pin-badge, .top-right-hud, .left-fab-wrap, .admin-room-bar, .floating-panel { display: none !important; }
+  .dock, .pin-badge, .top-right-hud, .left-fab-wrap, .admin-room-bar, .floating-panel, .zoom-pill { display: none !important; }
 }

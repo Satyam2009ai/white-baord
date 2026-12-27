@@ -1,1 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NoteBoard Pro — Instant Interactive Whiteboard</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <!-- Real-time Sync & Universal File Libraries -->
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+  <!-- ================= LANDING SCREEN (ZERO SETUP) ================= -->
+  <div id="landingScreen" class="landing-screen">
+    <canvas id="bgNeuronCanvas"></canvas>
+    <div class="landing-card">
+      <div class="brand-badge">LOFT NOTE WEB EDITION</div>
+      <h1>NoteBoard <span>Pro</span></h1>
+      <p class="subtitle">Zero setup. Click start to teach, draw, import PDF/PPT/DOCX, and sync with your phone in real time.</p>
 
+      <input type="text" id="teacherNameInput" class="clean-input" placeholder="Your Name / Subject (Optional)" maxlength="28" />
+      <button id="btnLetsStart" class="btn-start-main">Let's Start →</button>
+
+      <div class="divider"><span>OR JOIN LIVE BOARD FROM PHONE</span></div>
+
+      <div class="join-row">
+        <input type="tel" id="joinPinInput" class="pin-input" placeholder="4-Digit PIN" maxlength="5" inputmode="numeric" />
+        <button id="btnJoinPin" class="btn-join">Join Room</button>
+      </div>
+      <div id="landingError" class="error-text"></div>
+    </div>
+
+    <!-- Subtle Hidden Admin Trigger: Triple-click this tiny corner dot OR press Ctrl+Shift+A -->
+    <button id="hiddenAdminDot" class="hidden-admin-dot" title="v3.5"></button>
+  </div>
+
+  <!-- ================= HIDDEN ADMIN LOGIN MODAL ================= -->
+  <div id="adminLoginModal" class="modal hidden">
+    <div class="modal-box small">
+      <div class="modal-head">
+        <h3>Admin Security Verification</h3>
+        <button class="close-btn" onclick="closeModal('adminLoginModal')">✕</button>
+      </div>
+      <p class="muted">Authorized administrator access only.</p>
+      <input type="password" id="adminPassInput" class="clean-input" placeholder="Enter Admin Password" />
+      <div id="adminLoginErr" class="error-text"></div>
+      <button id="btnAdminLoginSubmit" class="btn-primary full">Unlock Admin Monitor</button>
+    </div>
+  </div>
+
+  <!-- ================= ADMIN LIVE DASHBOARD ================= -->
+  <div id="adminDashboard" class="admin-dashboard hidden">
+    <div class="admin-header">
+      <div>
+        <h2>Admin Live Monitor</h2>
+        <span class="muted">Real-time active classrooms & instant PIN access</span>
+      </div>
+      <div class="admin-stats">
+        <div class="stat-pill">Active Teachers: <strong id="statRooms">0</strong></div>
+        <div class="stat-pill">Connected Devices: <strong id="statDevices">0</strong></div>
+        <button id="btnAdminLogout" class="btn-danger">Exit Admin</button>
+      </div>
+    </div>
+    <div id="adminRoomList" class="admin-room-list">
+      <div class="empty-state">No active teacher rooms right now.</div>
+    </div>
+  </div>
+
+  <!-- ================= MAIN WHITEBOARD WORKSPACE ================= -->
+  <div id="boardApp" class="board-app hidden">
+    <!-- TOP-LEFT 4-DIGIT PIN BADGE -->
+    <div id="pinBadge" class="pin-badge" title="Click for QR Code, Phone Sync & Host Lock">
+      <span class="live-dot"></span>
+      <span>PIN: <strong id="displayPin">----</strong></span>
+      <span class="user-pill" id="userCountBadge">1</span>
+    </div>
+
+    <!-- PIN / QR / HOST LOCK POPOVER -->
+    <div id="pinPopover" class="popover hidden">
+      <div class="pop-head">
+        <strong id="popTeacherName">Teacher Board</strong>
+        <button class="mini-x" onclick="togglePinPopover(false)">✕</button>
+      </div>
+      <div class="big-pin-code" id="popBigPin">----</div>
+      <div id="qrBox" class="qr-box"></div>
+      <div class="pop-actions">
+        <button onclick="copyRoomLink()">Copy Link</button>
+        <button id="btnHostLock" onclick="toggleHostLock()">🔓 Everyone Can Draw</button>
+        <label class="file-btn-inline">📷 Snap Photo to Board<input type="file" accept="image/*" capture="environment" onchange="snapPhonePhoto(event)" hidden /></label>
+        <button onclick="exportAllPDF()">📄 Share Notes (PDF)</button>
+      </div>
+      <div class="connected-list" id="connectedUsersList"></div>
+    </div>
+
+    <!-- ADMIN FLOATING CONTROL BAR (ONLY VISIBLE WHEN ADMIN ENTERS A ROOM) -->
+    <div id="adminRoomBar" class="admin-room-bar hidden">
+      <span>👁️ Admin Mode — Viewing Room <strong id="adminWatchingPin">----</strong></span>
+      <button onclick="exitToAdminDashboard()">← Exit to Admin Panel</button>
+    </div>
+
+    <!-- TOP-RIGHT CLOCK + PRO QUICK ACTIONS -->
+    <div class="top-right-hud">
+      <button class="hud-btn" id="btnSplitScreen" onclick="toggleSplitScreen()" title="Split-Screen Dual Board">◫ Split</button>
+      <button class="hud-btn" id="btnRecord" onclick="toggleLectureRecord()" title="Record Lecture Video + Voice">⏺ Rec</button>
+      <span id="liveClock" class="live-clock">00:00</span>
+    </div>
+
+    <!-- LEFT SUBJECT MODE DRAWER (STANDARD, MATH, ENGLISH, PHYSICS, CHEMISTRY) -->
+    <div class="subject-rail" id="subjectRail">
+      <button class="subj-btn active" data-subj="standard" onclick="setSubjectMode('standard')" title="Standard Mode">Std</button>
+      <button class="subj-btn" data-subj="math" onclick="setSubjectMode('math')" title="Math Mode">∑ Math</button>
+      <button class="subj-btn" data-subj="english" onclick="setSubjectMode('english')" title="English Mode">Aa Eng</button>
+      <button class="subj-btn" data-subj="physics" onclick="setSubjectMode('physics')" title="Physics Mode">⚡ Phy</button>
+      <button class="subj-btn" data-subj="chemistry" onclick="setSubjectMode('chemistry')" title="Chemistry Mode">⚗ Chem</button>
+    </div>
+
+    <!-- MAIN STAGE (SUPPORTS SPLIT-SCREEN DUAL BOARD) -->
+    <div id="stageContainer" class="stage-container">
+      <!-- Optional Split-Screen Reference Pane (Left) -->
+      <div id="splitLeftPane" class="split-left-pane hidden">
+        <div class="split-header">
+          <span>Reference Document / Slide</span>
+          <div class="split-controls">
+            <button onclick="splitPrev()">◀</button>
+            <span id="splitCounter">1/1</span>
+            <button onclick="splitNext()">▶</button>
+            <button onclick="toggleSplitScreen()">✕</button>
+          </div>
+        </div>
+        <div id="splitViewer" class="split-viewer">Import a PDF, PPTX, DOCX, or Image to pin it here while writing on the right!</div>
+      </div>
+
+      <!-- Primary Interactive Canvas Stage -->
+      <div id="canvasViewport" class="canvas-viewport">
+        <!-- Web Desktop Screen-Share Video Layer (behind transparent board when active) -->
+        <video id="desktopShareVideo" class="desktop-share-video hidden" autoplay muted playsinline></video>
+
+        <!-- Main Vector + Stroke Canvas (Logical 1600x900) -->
+        <canvas id="mainCanvas" width="1600" height="900"></canvas>
+        <!-- Overlay Canvas (Laser fade, Live Preview, Smart Align Guides, Lasso) -->
+        <canvas id="overlayCanvas" width="1600" height="900"></canvas>
+
+        <!-- Live Remote Cursors Layer -->
+        <div id="cursorsLayer" class="cursors-layer"></div>
+
+        <!-- Floating Selection Context Bar (LOFT Note 3 Section 3.1.6) -->
+        <div id="selectBar" class="select-bar hidden">
+          <button onclick="objAction('clone')" title="Clone">⧉</button>
+          <button onclick="objAction('front')" title="Bring Front">⬆</button>
+          <button onclick="objAction('back')" title="Send Back">⬇</button>
+          <button onclick="objAction('mirror')" title="Mirror">⇄</button>
+          <button onclick="objAction('flip')" title="Flip">⇅</button>
+          <button onclick="objAction('lock')" title="Lock/Unlock">🔒</button>
+          <button onclick="objAction('read')" title="Read Aloud">🔊</button>
+          <button onclick="objAction('link')" title="Add Hyperlink">🔗</button>
+          <button onclick="objAction('animate')" title="Animation">✨</button>
+          <button onclick="objAction('setBg')" title="Set Image as Background">🖼</button>
+          <button onclick="objAction('circleExtra')" title="Incircle/Circumcircle/Center/Radius">◎</button>
+          <button onclick="objAction('delete')" class="danger" title="Delete">🗑</button>
+        </div>
+
+        <!-- Interactive Floating Widgets Layer (Spotlight, Curtain, Ruler, Protractor, Compass, Physics, Chem, etc.) -->
+        <div id="widgetsLayer" class="widgets-layer"></div>
+
+        <!-- Roaming Mini-Map Navigator -->
+        <div id="roamMiniMap" class="roam-minimap hidden">
+          <div class="roam-head"><span>Roaming</span><span id="zoomPct">100%</span></div>
+          <input type="range" id="zoomSlider" min="50" max="300" value="100" oninput="setZoom(this.value)" />
+          <div class="roam-btns">
+            <button onclick="resetView()">100%</button>
+            <button onclick="toggleRoamMap(false)">✕</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= BOTTOM DOCKS (EXACT LOFT NOTE 3 LAYOUT) ================= -->
+    <!-- Bottom-Left Dock: Menu, Desktop, Treasure Chest, Resources, Search -->
+    <div class="dock dock-left">
+      <button class="dock-btn" onclick="togglePopup('startMenu')" title="Menu (File, Import, Export, Settings)">☰<span>Menu</span></button>
+      <button class="dock-btn" id="btnDesktopMode" onclick="toggleDesktopMode()" title="Desktop Screen Annotate Mode">🖥<span>Desktop</span></button>
+      <button class="dock-btn" onclick="togglePopup('treasureChest')" title="Treasure Chest (Backgrounds, Subject Tools, Widgets)">🧰<span>Tools</span></button>
+      <button class="dock-btn" onclick="togglePopup('resourceDrawer')" title="Resource Library">📁<span>Library</span></button>
+      <button class="dock-btn" onclick="openWebImageSearch()" title="Quick Image/Encyclopedia Search">🔍<span>Search</span></button>
+    </div>
+
+    <!-- Bottom-Center Dock: Select, Pen, Eraser, Shape, Text/Handwriting, Roam, Undo, Redo -->
+    <div class="dock dock-center">
+      <button class="dock-btn" data-tool="select" onclick="setTool('select')" title="Select / Move / Edit (Alt+S)">↖<span>Select</span></button>
+      <button class="dock-btn active" data-tool="pen" onclick="onPenBtnClick()" title="Pen Styles (Alt+P)">✏️<span>Pen</span></button>
+      <button class="dock-btn" data-tool="eraser" onclick="onEraserBtnClick()" title="Eraser & Clear (Alt+E)">🧽<span>Eraser</span></button>
+      <button class="dock-btn" data-tool="shape" onclick="onShapeBtnClick()" title="2D, 3D & Smart Shapes">⬡<span>Shape</span></button>
+      <button class="dock-btn" data-tool="text" onclick="onTextBtnClick()" title="Text & Handwriting Recognition (Ctrl+T)">T<span>Text</span></button>
+      <button class="dock-btn" data-tool="roam" onclick="setTool('roam')" title="Roam / Pan & Zoom (Alt+M)">✋<span>Roam</span></button>
+      <button class="dock-btn" onclick="undo()" title="Undo (Ctrl+Z)">↶<span>Undo</span></button>
+      <button class="dock-btn" onclick="redo()" title="Redo (Ctrl+Y)">↷<span>Redo</span></button>
+    </div>
+
+    <!-- Bottom-Right Dock: Add Page, Prev, Page Manager, Next -->
+    <div class="dock dock-right">
+      <button class="dock-btn" onclick="addPage()" title="Add Page">➕<span>Add</span></button>
+      <button class="dock-btn" onclick="prevPage()" title="Previous Page">◀</button>
+      <button class="dock-btn page-ind" onclick="togglePageManager()" title="Page Management (Crescent, Balls, Groups)"><strong id="pageCounter">1/1</strong><span>Pages</span></button>
+      <button class="dock-btn" onclick="nextPage()" title="Next Page">▶</button>
+    </div>
+
+    <!-- ================= START MENU POPUP (LOFT 3.1.1) ================= -->
+    <div id="startMenu" class="floating-panel menu-panel hidden">
+      <div class="menu-cols">
+        <div class="menu-left">
+          <button onclick="showMenuTab('file')" class="active">📂 File</button>
+          <button onclick="showMenuTab('import')">📥 Import</button>
+          <button onclick="showMenuTab('export')">📤 Export</button>
+          <button onclick="window.print(); closePopups()">🖨 Print</button>
+          <button onclick="showMenuTab('settings')">⚙️ Settings</button>
+          <button onclick="showMenuTab('mode')">🎛 Mode</button>
+          <button onclick="showMenuTab('help')">❓ Shortcuts</button>
+          <button onclick="exitBoard()" class="danger-txt">⏻ Exit</button>
+        </div>
+        <div class="menu-right" id="menuTabContent"></div>
+      </div>
+    </div>
+
+    <!-- ================= PEN PANEL (7 LOFT PEN STYLES) ================= -->
+    <div id="penPanel" class="floating-panel tool-panel hidden">
+      <div class="panel-title"><span>Pen & Ink</span><button onclick="closePopups()">✕</button></div>
+      <div class="pen-types">
+        <button class="chip active" data-pen="marker" onclick="setPenStyle('marker')">Marker</button>
+        <button class="chip" data-pen="brush" onclick="setPenStyle('brush')">Brush</button>
+        <button class="chip" data-pen="highlighter" onclick="setPenStyle('highlighter')">Highlighter</button>
+        <button class="chip" data-pen="calligraphy" onclick="setPenStyle('calligraphy')">Calligraphy</button>
+        <button class="chip" data-pen="laser" onclick="setPenStyle('laser')">Laser</button>
+        <button class="chip" data-pen="stamp" onclick="setPenStyle('stamp')">Stamp ★</button>
+        <button class="chip" data-pen="pattern" onclick="setPenStyle('pattern')">Rainbow</button>
+      </div>
+      <div class="slider-row">
+        <label>Size: <span id="penSizeLbl">4</span>px</label>
+        <input type="range" min="1" max="36" value="4" oninput="setPenSize(this.value)" />
+      </div>
+      <div class="palette" id="penPalette"></div>
+    </div>
+
+    <!-- ================= ERASER PANEL (STROKE, AREA, SLIDE-TO-CLEAR) ================= -->
+    <div id="eraserPanel" class="floating-panel tool-panel hidden">
+      <div class="panel-title"><span>Eraser</span><button onclick="closePopups()">✕</button></div>
+      <div class="pen-types">
+        <button class="chip active" data-er="stroke" onclick="setEraserMode('stroke')">Stroke Eraser</button>
+        <button class="chip" data-er="area" onclick="setEraserMode('area')">Area Select Eraser</button>
+      </div>
+      <div class="slide-clear-wrap">
+        <label>Slide to Clear Current Page →</label>
+        <input type="range" id="clearPageSlider" min="0" max="100" value="0" oninput="handleSlideClear(this)" />
+      </div>
+    </div>
+
+    <!-- ================= SHAPE PANEL (SMART, 2D, LINES, 3D) ================= -->
+    <div id="shapePanel" class="floating-panel tool-panel hidden">
+      <div class="panel-title"><span>Shapes & 3D Geometry</span><button onclick="closePopups()">✕</button></div>
+      <div class="sub-label">Smart & 2D Planar</div>
+      <div class="shape-grid">
+        <button class="chip active" data-sh="smart" onclick="setShapeType('smart')">✨ Smart Auto</button>
+        <button class="chip" data-sh="rect" onclick="setShapeType('rect')">▭ Rect</button>
+        <button class="chip" data-sh="circle" onclick="setShapeType('circle')">◯ Circle</button>
+        <button class="chip" data-sh="ellipse" onclick="setShapeType('ellipse')">⬭ Ellipse</button>
+        <button class="chip" data-sh="triangle" onclick="setShapeType('triangle')">△ Triangle</button>
+        <button class="chip" data-sh="rightTri" onclick="setShapeType('rightTri')">⊿ Right △</button>
+        <button class="chip" data-sh="parallelogram" onclick="setShapeType('parallelogram')">▱ Para</button>
+        <button class="chip" data-sh="trapezoid" onclick="setShapeType('trapezoid')">⏢ Trap</button>
+      </div>
+      <div class="sub-label">Lines & Vectors</div>
+      <div class="shape-grid">
+        <button class="chip" data-sh="line" onclick="setShapeType('line')">╱ Line</button>
+        <button class="chip" data-sh="dotted" onclick="setShapeType('dotted')">┄ Dotted</button>
+        <button class="chip" data-sh="arrow" onclick="setShapeType('arrow')">➔ Arrow</button>
+        <button class="chip" data-sh="wave" onclick="setShapeType('wave')">〰 Wave</button>
+      </div>
+      <div class="sub-label">3D Figures</div>
+      <div class="shape-grid">
+        <button class="chip" data-sh="cuboid" onclick="setShapeType('cuboid')">🧊 Cuboid</button>
+        <button class="chip" data-sh="cylinder" onclick="setShapeType('cylinder')">🛢 Cylinder</button>
+        <button class="chip" data-sh="cone" onclick="setShapeType('cone')">🔺 Cone</button>
+        <button class="chip" data-sh="sphere" onclick="setShapeType('sphere')">🌐 Sphere</button>
+        <button class="chip" data-sh="pyramid" onclick="setShapeType('pyramid')">△ Pyramid</button>
+      </div>
+      <div class="slider-row">
+        <label><input type="checkbox" id="shapeFillToggle" /> Fill Shape</label>
+        <input type="color" id="shapeFillColor" value="#3b82f6" />
+      </div>
+    </div>
+
+    <!-- ================= TEXT & HANDWRITING RECOGNITION PANEL ================= -->
+    <div id="textPanel" class="floating-panel tool-panel hidden">
+      <div class="panel-title"><span>Text & Handwriting</span><button onclick="closePopups()">✕</button></div>
+      <div class="pen-types">
+        <button class="chip active" onclick="setTextSubMode('box')">T Insert Text Box</button>
+        <button class="chip" onclick="setTextSubMode('banner')">🏷 Chapter Banner</button>
+        <button class="chip" onclick="setTextSubMode('handwrite')">✒ Smart Ink-to-Text</button>
+      </div>
+      <div class="slider-row">
+        <select id="textFontSel">
+          <option value="Arial">Arial</option>
+          <option value="Georgia">Georgia</option>
+          <option value="Courier New">Monospace</option>
+          <option value="Comic Sans MS">Handwritten</option>
+        </select>
+        <input type="number" id="textSizeInput" value="36" min="14" max="120" style="width:65px" />
+        <button class="chip" id="btnBold" onclick="toggleTextFmt('bold')"><b>B</b></button>
+        <button class="chip" id="btnItalic" onclick="toggleTextFmt('italic')"><i>I</i></button>
+      </div>
+    </div>
+
+    <!-- ================= TREASURE CHEST (BACKGROUNDS, SUBJECTS, TOOLS) ================= -->
+    <div id="treasureChest" class="floating-panel chest-panel hidden">
+      <div class="chest-tabs">
+        <button class="active" onclick="showChestTab('bg', this)">🎨 Backgrounds</button>
+        <button onclick="showChestTab('tools', this)">🧰 Tools</button>
+        <button onclick="showChestTab('subjects', this)">📚 Subjects</button>
+        <button onclick="closePopups()">✕</button>
+      </div>
+      <div id="chestBody" class="chest-body"></div>
+    </div>
+
+    <!-- ================= RESOURCE LIBRARY DRAWER ================= -->
+    <div id="resourceDrawer" class="floating-panel chest-panel hidden">
+      <div class="panel-title"><span>Resource Library</span><button onclick="closePopups()">✕</button></div>
+      <div class="resource-grid" id="resourceGrid"></div>
+    </div>
+
+    <!-- ================= PAGE MANAGER OVERLAY (GRID, CRESCENT, BALLS, GROUPS) ================= -->
+    <div id="pageManager" class="page-manager hidden">
+      <div class="pm-head">
+        <h3>Page Management</h3>
+        <div class="pm-modes">
+          <button onclick="setPMView('grid')">Grid</button>
+          <button onclick="setPMView('crescent')">🌙 Crescent</button>
+          <button onclick="setPMView('balls')">⚪ Page Balls</button>
+          <button onclick="duplicateCurrentPage()">⧉ Duplicate</button>
+          <button onclick="addPageGroup()">📁 +Group</button>
+          <select id="flipEffectSel" onchange="setFlipEffect(this.value)">
+            <option value="none">Flip: None</option>
+            <option value="fade">Flip: Fade</option>
+            <option value="slide">Flip: Push Slide</option>
+            <option value="zoom">Flip: Zoom Ripple</option>
+          </select>
+          <select id="flipSoundSel" onchange="setFlipSound(this.value)">
+            <option value="none">Sound: Mute</option>
+            <option value="bell">🔔 Bell</option>
+            <option value="chime">✨ Chime</option>
+            <option value="click">📷 Camera</option>
+          </select>
+          <button onclick="togglePageManager(false)" class="btn-danger">Close</button>
+        </div>
+      </div>
+      <div id="pmList" class="pm-list grid"></div>
+    </div>
+
+    <!-- ================= PPT PLAY MODE BAR ================= -->
+    <div id="pptBar" class="ppt-bar hidden">
+      <span>📊 PPT Play Mode</span>
+      <button onclick="prevPage()">◀ Prev</button>
+      <button onclick="nextPage()">Next ▶</button>
+      <button onclick="setTool('pen')">✏️ Annotate</button>
+      <button onclick="spawnWidget('spotlight')">🔦 Spotlight</button>
+      <button onclick="closePPTMode()">✕ End Show</button>
+    </div>
+
+    <!-- Hidden Universal File Inputs -->
+    <input type="file" id="universalFileInput" accept=".pdf,.ppt,.pptx,.docx,.txt,.png,.jpg,.jpeg,.gif,.webp,.svg,.mp4,.webm,.mp3,.wav,.json" hidden onchange="handleUniversalImport(event)" />
+    <input type="file" id="bgImageInput" accept="image/*" hidden onchange="handleCustomBgUpload(event)" />
+    <input type="file" id="openProjectInput" accept=".json,.enb" hidden onchange="handleOpenProject(event)" />
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

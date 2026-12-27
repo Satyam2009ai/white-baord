@@ -17,7 +17,7 @@
     <div class="landing-card">
       <div class="brand-badge">LOFT NOTE WEB EDITION</div>
       <h1>NoteBoard <span>Pro</span></h1>
-      <p class="subtitle">Zero setup. Click start to teach, draw on an infinite board, import PDF/PPT/DOCX, and sync with your phone in real time.</p>
+      <p class="subtitle">Zero setup. Click start to teach, draw, import PDF/PPT/DOCX, and sync with your phone in real time.</p>
 
       <input type="text" id="teacherNameInput" class="clean-input" placeholder="Your Name / Subject (Optional)" maxlength="28" />
       <button id="btnLetsStart" class="btn-start-main">Let's Start →</button>
@@ -31,7 +31,7 @@
       <div id="landingError" class="error-text"></div>
     </div>
 
-    <button id="hiddenAdminDot" class="hidden-admin-dot" title="v3.7"></button>
+    <button id="hiddenAdminDot" class="hidden-admin-dot" title="v3.6"></button>
   </div>
 
   <!-- ================= HIDDEN ADMIN LOGIN MODAL ================= -->
@@ -105,7 +105,7 @@
       <span id="liveClock" class="live-clock">00:00</span>
     </div>
 
-    <!-- CLEAN COLLAPSIBLE LEFT CIRCLE MENU -->
+    <!-- CLEAN COLLAPSIBLE LEFT CIRCLE MENU (TAP TO SHOW / HIDE) -->
     <div class="left-fab-wrap">
       <button id="leftFabCircle" class="left-fab-circle" onclick="toggleLeftCircleMenu()" title="Board Mode">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -121,13 +121,6 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 5H7l6 7-6 7h11"/></svg>
         </button>
       </div>
-    </div>
-
-    <!-- QUICK ZOOM IN / OUT / RESET PILL -->
-    <div class="zoom-pill" title="Zoom Controls (or 2-Finger Pinch / Mouse Wheel)">
-      <button onclick="zoomStep(-0.15)" title="Zoom Out">−</button>
-      <button class="zoom-readout" id="zoomQuickLbl" onclick="resetView()" title="Reset to 100% & Center">100%</button>
-      <button onclick="zoomStep(0.15)" title="Zoom In">+</button>
     </div>
 
     <!-- MAIN STAGE -->
@@ -147,8 +140,8 @@
 
       <div id="canvasViewport" class="canvas-viewport">
         <video id="desktopShareVideo" class="desktop-share-video hidden" autoplay muted playsinline></video>
-        <canvas id="mainCanvas"></canvas>
-        <canvas id="overlayCanvas"></canvas>
+        <canvas id="mainCanvas" width="1600" height="900"></canvas>
+        <canvas id="overlayCanvas" width="1600" height="900"></canvas>
         <div id="cursorsLayer" class="cursors-layer"></div>
 
         <!-- Selection Context Bar -->
@@ -170,10 +163,10 @@
 
         <!-- Roaming Mini-Map -->
         <div id="roamMiniMap" class="roam-minimap hidden">
-          <div class="roam-head"><span>Infinite Canvas</span><span id="zoomPct">100%</span></div>
-          <input type="range" id="zoomSlider" min="15" max="500" value="100" oninput="setZoom(this.value)" />
+          <div class="roam-head"><span>Roaming</span><span id="zoomPct">100%</span></div>
+          <input type="range" id="zoomSlider" min="50" max="300" value="100" oninput="setZoom(this.value)" />
           <div class="roam-btns">
-            <button onclick="resetView()">Center 100%</button>
+            <button onclick="resetView()">100%</button>
             <button onclick="toggleRoamMap(false)">✕</button>
           </div>
         </div>
@@ -224,13 +217,14 @@
       </div>
     </div>
 
-    <!-- ================= PEN & INK PANEL ================= -->
+    <!-- ================= UPGRADED PEN & INK PANEL (ACTUAL PEN SVGs + CIRCLE PALETTE + INTENSITY) ================= -->
     <div id="penPanel" class="floating-panel tool-panel hidden">
       <div class="panel-title">
         <span>Pen & Ink</span>
         <div class="pen-live-preview"><span id="penPreviewDot"></span></div>
         <button onclick="closePopups()">✕</button>
       </div>
+      <!-- Real Illustrated Pen Shapes (No Text Labels) -->
       <div class="pen-svg-grid" id="penSvgGrid"></div>
 
       <div class="slider-group">
@@ -251,11 +245,11 @@
       <div class="circle-palette" id="penPalette"></div>
     </div>
 
-    <!-- ================= ERASER PANEL ================= -->
+    <!-- ================= UPGRADED ERASER PANEL (PARTIAL PIXEL ERASER) ================= -->
     <div id="eraserPanel" class="floating-panel tool-panel hidden">
       <div class="panel-title"><span>Eraser</span><button onclick="closePopups()">✕</button></div>
       <div class="eraser-svg-row">
-        <button class="icon-card active" data-er="precision" onclick="setEraserMode('precision')" title="Precision Partial Eraser">
+        <button class="icon-card active" data-er="precision" onclick="setEraserMode('precision')" title="Precision Partial Eraser (Erases only touched area)">
           <svg viewBox="0 0 40 40" width="32" height="32"><rect x="7" y="14" width="24" height="13" rx="3" transform="rotate(-30 20 20)" fill="#f472b6" stroke="#fff" stroke-width="1.8"/><rect x="19" y="14" width="12" height="13" rx="2" transform="rotate(-30 20 20)" fill="#e2e8f0"/></svg>
         </button>
         <button class="icon-card" data-er="area" onclick="setEraserMode('area')" title="Box Area Eraser">
@@ -275,7 +269,7 @@
       </div>
     </div>
 
-    <!-- ================= SHAPES & 3D PANEL ================= -->
+    <!-- ================= UPGRADED SHAPES & 3D PANEL (28+ PURE SVG SHAPES) ================= -->
     <div id="shapePanel" class="floating-panel tool-panel wide hidden">
       <div class="panel-title"><span>Shapes & 3D Geometry</span><button onclick="closePopups()">✕</button></div>
       <div class="sub-label">2D Planar & Smart</div>
@@ -311,7 +305,7 @@
       </div>
     </div>
 
-    <!-- ================= TREASURE CHEST ================= -->
+    <!-- ================= TREASURE CHEST (VISUAL THUMBNAILS & SVG ICONS) ================= -->
     <div id="treasureChest" class="floating-panel chest-panel hidden">
       <div class="chest-tabs">
         <button class="active" onclick="showChestTab('bg', this)" title="Eye-Care Backgrounds">🎨</button>

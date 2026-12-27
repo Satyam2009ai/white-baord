@@ -1,6 +1,6 @@
 /* ============================================================================
-   NoteBoard Pro v3.6 — Visual SVG Pen/Shapes/Tools + Precision Partial Eraser
-   + Circular Color Palette w/ Intensity & Shade + Scientific Calculator + Timer
+   NoteBoard Pro v3.7 — TRUE INFINITE CANVAS + Two-Finger Pan & Pinch Zoom
+   + Partial Precision Eraser + Visual SVG Tools + Scientific Calculator + Timer
    ============================================================================ */
 
 if (window.pdfjsLib) {
@@ -28,7 +28,7 @@ const APP = {
   penColor: "#ffffff",
   penOpacity: 1.0,
   penShade: 0,
-  eraserMode: "precision", // precision | area | object
+  eraserMode: "precision",
   eraserSize: 26,
   shapeType: "smart",
   shapeFillColor: "#38bdf8",
@@ -51,27 +51,71 @@ const APP = {
   recordedChunks: [],
   readSpeed: 1.0,
   desktopStream: null,
+  spaceDown: false,
   resources: ["⭐", "🔥", "✅", "❌", "💡", "📌", "📐", "🧪", "⚡", "🌍", "🧠", "🏆"],
   myColor: ["#00f0ff", "#f43f5e", "#22c55e", "#f59e0b", "#a855f7"][Math.floor(Math.random() * 5)],
 };
 
-// Rich Curated Circular Color Swatches
 const PALETTE = [
   "#ffffff", "#111827", "#ef4444", "#fb7185", "#f97316", "#facc15", "#a3e635",
   "#22c55e", "#14b8a6", "#06b6d4", "#38bdf8", "#3b82f6", "#6366f1", "#a855f7",
   "#ec4899", "#f43f5e", "#d97706", "#854d0e", "#94a3b8", "#00f0ff",
 ];
 
+const viewportEl = document.getElementById("canvasViewport");
 const mainCanvas = document.getElementById("mainCanvas");
 const ctx = mainCanvas.getContext("2d");
 const overlayCanvas = document.getElementById("overlayCanvas");
 const octx = overlayCanvas.getContext("2d");
 
-// Dedicated Offscreen Ink Layer -> enables TRUE pixel-level partial erasing without harming background
+// Full-Viewport Offscreen Ink Layer (No 1600x900 clipping — TRUE infinite canvas!)
 const inkCanvas = document.createElement("canvas");
-inkCanvas.width = 1600;
-inkCanvas.height = 900;
 const inkCtx = inkCanvas.getContext("2d");
+
+let VW = window.innerWidth;
+let VH = window.innerHeight;
+let DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+function resizeCanvases() {
+  const rect = viewportEl.getBoundingClientRect();
+  VW = Math.max(1, Math.floor(rect.width || window.innerWidth));
+  VH = Math.max(1, Math.floor(rect.height || window.innerHeight));
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  [mainCanvas, overlayCanvas, inkCanvas].forEach((c) => {
+    c.width = Math.floor(VW * DPR);
+    c.height = Math.floor(VH * DPR);
+  });
+  if (APP.pin) render();
+}
+window.addEventListener("resize", resizeCanvases);
+
+// Camera Helpers (World <-> Screen)
+function applyCamera(g) {
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.translate(VW / 2 + APP.panX, VH / 2 + APP.panY);
+  g.scale(APP.zoom, APP.zoom);
+  g.translate(-800, -450);
+}
+function screenToWorld(sx, sy) {
+  return {
+    x: (sx - VW / 2 - APP.panX) / APP.zoom + 800,
+    y: (sy - VH / 2 - APP.panY) / APP.zoom + 450,
+  };
+}
+function worldToScreen(wx, wy) {
+  return {
+    x: (wx - 800) * APP.zoom + VW / 2 + APP.panX,
+    y: (wy - 450) * APP.zoom + VH / 2 + APP.panY,
+  };
+}
+function getCanvasCoords(e) {
+  const rect = mainCanvas.getBoundingClientRect();
+  return screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+}
+function getViewportCenterWorld() {
+  return screenToWorld(VW / 2, VH / 2);
+}
 
 /* ============================================================================
    1. LANDING NEURON BG & HIDDEN ADMIN MONITOR
@@ -241,9 +285,10 @@ socket.on("room_joined", (data) => {
   qrBox.innerHTML = "";
   if (window.QRCode) new QRCode(qrBox, { text: `${window.location.origin}/?pin=${APP.pin}`, width: 140, height: 140 });
 
+  resizeCanvases();
+  resetView();
   updatePageCounter();
-  render();
-  showToast(`Connected to Board PIN ${APP.pin}`);
+  showToast(`Connected to Infinite Board PIN ${APP.pin}`);
 });
 
 socket.on("users_update", (d) => updateUsersUI(d.users || []));
@@ -270,7 +315,11 @@ function updateLockUI() {
 function snapPhonePhoto(e) {
   const f = e.target.files[0]; if (!f) return;
   const r = new FileReader();
-  r.onload = () => { addImageObject(r.result, 240, 120, 720, 520); togglePinPopover(false); showToast("Photo added!"); };
+  r.onload = () => {
+    const c = getViewportCenterWorld();
+    addImageObject(r.result, c.x - 360, c.y - 260, 720, 520);
+    togglePinPopover(false); showToast("Photo added!");
+  };
   r.readAsDataURL(f); e.target.value = "";
 }
 function exitBoard() {
@@ -280,8 +329,6 @@ function exitBoard() {
   document.getElementById("boardApp").classList.add("hidden");
   document.getElementById("landingScreen").classList.remove("hidden");
 }
-
-// Left Circle Button Toggle
 function toggleLeftCircleMenu() {
   document.getElementById("leftFabDrawer").classList.toggle("hidden");
 }
@@ -319,25 +366,19 @@ function buildPalette() {
 
 function adjustHexShade(hex, percent) {
   let num = parseInt(hex.replace("#", ""), 16);
-  let r = (num >> 16) + Math.round(2.55 * percent);
-  let g = ((num >> 8) & 0x00ff) + Math.round(2.55 * percent);
-  let b = (num & 0x0000ff) + Math.round(2.55 * percent);
-  r = Math.max(0, Math.min(255, r));
-  g = Math.max(0, Math.min(255, g));
-  b = Math.max(0, Math.min(255, b));
+  let r = Math.max(0, Math.min(255, (num >> 16) + Math.round(2.55 * percent)));
+  let g = Math.max(0, Math.min(255, ((num >> 8) & 0x00ff) + Math.round(2.55 * percent)));
+  let b = Math.max(0, Math.min(255, (num & 0x0000ff) + Math.round(2.55 * percent)));
   return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
 }
-
 function pickColor(c, el) {
-  APP.baseColor = c;
-  APP.penColor = adjustHexShade(c, APP.penShade);
+  APP.baseColor = c; APP.penColor = adjustHexShade(c, APP.penShade);
   document.querySelectorAll("#penPalette .c-swatch").forEach((s) => s.classList.remove("active"));
   if (el) el.classList.add("active");
   updatePenPreview();
 }
 function pickFillColor(c, el) {
-  APP.shapeFillColor = c;
-  document.getElementById("shapeFillToggle").checked = true;
+  APP.shapeFillColor = c; document.getElementById("shapeFillToggle").checked = true;
   document.querySelectorAll("#shapeFillSwatches .c-swatch").forEach((s) => s.classList.remove("active"));
   if (el) el.classList.add("active");
 }
@@ -366,7 +407,7 @@ function buildShapeSvgGrids() {
     ["ellipse", "Ellipse", `<ellipse cx="14" cy="14" rx="10.5" ry="6.5" stroke="currentColor" stroke-width="2" fill="none"/>`],
     ["triangle", "Triangle", `<polygon points="14,4 24,23 4,23" stroke="currentColor" stroke-width="2" fill="none"/>`],
     ["rightTri", "Right Triangle", `<polygon points="5,4 5,23 23,23" stroke="currentColor" stroke-width="2" fill="none"/>`],
-    ["diamond", "Diamond / Rhombus", `<polygon points="14,3 24,14 14,25 4,14" stroke="currentColor" stroke-width="2" fill="none"/>`],
+    ["diamond", "Diamond", `<polygon points="14,3 24,14 14,25 4,14" stroke="currentColor" stroke-width="2" fill="none"/>`],
     ["pentagon", "Pentagon", `<polygon points="14,3 24,10 20,23 8,23 4,10" stroke="currentColor" stroke-width="2" fill="none"/>`],
     ["hexagon", "Hexagon", `<polygon points="9,4 19,4 24,14 19,24 9,24 4,14" stroke="currentColor" stroke-width="2" fill="none"/>`],
     ["star", "Star", `<polygon points="14,3 17,10 25,10 19,15 21,23 14,18 7,23 9,15 3,10 11,10" stroke="currentColor" stroke-width="1.8" fill="none"/>`],
@@ -385,14 +426,13 @@ function buildShapeSvgGrids() {
     ["wave", "Sine Wave", `<path d="M3 14q3-8 6 0t6 0 6 0 4 0" stroke="currentColor" stroke-width="2.1" fill="none"/>`],
   ];
   const s3d = [
-    ["cuboid", "Cuboid / Cube", `<rect x="4" y="10" width="14" height="14" stroke="currentColor" stroke-width="1.7" fill="none"/><rect x="10" y="4" width="14" height="14" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M4 10l6-6M18 10l6-6M4 24l6-6M18 24l6-6" stroke="currentColor" stroke-width="1.4"/>`],
+    ["cuboid", "Cuboid", `<rect x="4" y="10" width="14" height="14" stroke="currentColor" stroke-width="1.7" fill="none"/><rect x="10" y="4" width="14" height="14" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M4 10l6-6M18 10l6-6M4 24l6-6M18 24l6-6" stroke="currentColor" stroke-width="1.4"/>`],
     ["cylinder", "Cylinder", `<ellipse cx="14" cy="7" rx="8" ry="3.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M6 7v14c0 2 3.5 3.5 8 3.5s8-1.5 8-3.5V7" stroke="currentColor" stroke-width="1.8" fill="none"/>`],
     ["cone", "Cone", `<path d="M14 4L5 21M14 4l9 17" stroke="currentColor" stroke-width="1.8"/><ellipse cx="14" cy="21" rx="9" ry="3.5" stroke="currentColor" stroke-width="1.8" fill="none"/>`],
     ["frustum", "Truncated Cone", `<ellipse cx="14" cy="7" rx="5" ry="2.2" stroke="currentColor" stroke-width="1.6" fill="none"/><ellipse cx="14" cy="21" rx="9" ry="3.2" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M9 7L5 21M19 7l4 14" stroke="currentColor" stroke-width="1.6"/>`],
     ["sphere", "Sphere", `<circle cx="14" cy="14" r="9.5" stroke="currentColor" stroke-width="1.8" fill="none"/><ellipse cx="14" cy="14" rx="9.5" ry="3.5" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 2" fill="none"/>`],
     ["pyramid", "Pyramid", `<path d="M14 4L4 21h14l6-5zM14 4l4 17" stroke="currentColor" stroke-width="1.7" fill="none"/>`],
   ];
-
   const renderGrid = (elId, arr) => {
     document.getElementById(elId).innerHTML = arr.map(([id, tip, svg]) =>
       `<button class="icon-card ${id === APP.shapeType ? "active" : ""}" data-sh="${id}" onclick="setShapeType('${id}')" title="${tip}"><svg viewBox="0 0 28 28" width="26" height="26">${svg}</svg></button>`
@@ -404,7 +444,7 @@ function buildShapeSvgGrids() {
 }
 
 /* ============================================================================
-   4. REAL-TIME SYNC & VECTOR + PARTIAL-ERASE RENDERING ENGINE
+   4. REAL-TIME SYNC & TRUE INFINITE RENDERING ENGINE
    ============================================================================ */
 function emitBoard(type, payload) {
   if (!APP.pin) return;
@@ -430,7 +470,8 @@ socket.on("cursor_move", (c) => {
   const layer = document.getElementById("cursorsLayer");
   let el = remoteCursors[c.sid];
   if (!el) { el = document.createElement("div"); el.className = "remote-cursor"; layer.appendChild(el); remoteCursors[c.sid] = el; }
-  el.style.left = `${(c.x / 1600) * 100}%`; el.style.top = `${(c.y / 900) * 100}%`;
+  const sp = worldToScreen(c.x, c.y);
+  el.style.left = `${sp.x}px`; el.style.top = `${sp.y}px`;
   el.style.background = c.color; el.textContent = c.name;
   clearTimeout(el._t); el._t = setTimeout(() => { el.remove(); delete remoteCursors[c.sid]; }, 3500);
 });
@@ -442,49 +483,49 @@ function getCachedImg(src) {
   }
   return imageCache[src];
 }
-function pageNow() { return APP.pages[APP.currentPage] || { bgType: "solid", bgValue: "#1e3a2f", objects: [] }; }
+function pageNow() { return APP.pages[APP.currentPage] || { bgType: "solid", bgValue: "#1f3d2f", objects: [] }; }
 
 function render(liveErasePts = null) {
   const page = pageNow();
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, 1600, 900);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, VW, VH);
 
-  if (!APP.desktopStream) drawBackground(ctx, page);
+  // 1) Infinite background across entire viewport
+  if (!APP.desktopStream) drawInfiniteBackground(ctx, page);
 
-  // 1) Draw all foreground objects + partial erasures onto isolated offscreen inkCanvas
+  // 2) Draw all world-space objects + precision erasures directly in viewport-sized inkCanvas (ZERO CLIPPING!)
   inkCtx.setTransform(1, 0, 0, 1, 0, 0);
-  inkCtx.clearRect(0, 0, 1600, 900);
+  inkCtx.clearRect(0, 0, inkCanvas.width, inkCanvas.height);
+  applyCamera(inkCtx);
 
   for (const obj of page.objects) {
     if (obj.kind === "erase") drawErasePath(inkCtx, obj);
     else drawObject(inkCtx, obj);
   }
   if (liveErasePts && liveErasePts.length > 0) {
-    drawErasePath(inkCtx, { points: liveErasePts, size: APP.eraserSize });
+    drawErasePath(inkCtx, { points: liveErasePts, size: APP.eraserSize / APP.zoom });
   }
 
-  // 2) Composite inkCanvas onto mainCanvas with pan/zoom
-  ctx.translate(800 + APP.panX, 450 + APP.panY);
-  ctx.scale(APP.zoom, APP.zoom);
-  ctx.translate(-800, -450);
+  // 3) Composite viewport inkCanvas 1:1 over infinite background
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(inkCanvas, 0, 0);
 
-  // Selection box
+  // 4) Selection box in world space
   const sel = page.objects.find((o) => o.id === APP.selectedId && o.kind !== "erase");
   if (sel && APP.tool === "select") {
     const b = getBounds(sel);
+    applyCamera(ctx);
     ctx.save();
-    ctx.strokeStyle = "#00f0ff"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
-    ctx.strokeRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
+    ctx.strokeStyle = "#00f0ff"; ctx.lineWidth = 2 / APP.zoom; ctx.setLineDash([6 / APP.zoom, 4 / APP.zoom]);
+    ctx.strokeRect(b.x - 6 / APP.zoom, b.y - 6 / APP.zoom, b.w + 12 / APP.zoom, b.h + 12 / APP.zoom);
     ctx.setLineDash([]); ctx.fillStyle = "#00f0ff";
-    ctx.fillRect(b.x + b.w + 1, b.y + b.h + 1, 12, 12);
+    const hs = 12 / APP.zoom;
+    ctx.fillRect(b.x + b.w + 1 / APP.zoom, b.y + b.h + 1 / APP.zoom, hs, hs);
     ctx.restore();
     positionSelectBar(b);
   } else {
     document.getElementById("selectBar").classList.add("hidden");
   }
-  ctx.restore();
 }
 
 function drawErasePath(g, o) {
@@ -507,69 +548,108 @@ function drawErasePath(g, o) {
   g.restore();
 }
 
-function drawBackground(g, page) {
+function drawInfiniteBackground(g, page) {
   if (page.bgType === "image") {
+    // Soft dark canvas around imported PDF/Image slide so you can write in infinite margins too!
+    g.fillStyle = "#131c2b";
+    g.fillRect(0, 0, VW, VH);
+    g.save();
+    applyCamera(g);
     const img = getCachedImg(page.bgValue);
-    if (img.complete) g.drawImage(img, 0, 0, 1600, 900);
+    if (img.complete) {
+      g.shadowColor = "rgba(0,0,0,0.45)"; g.shadowBlur = 24;
+      g.drawImage(img, 0, 0, 1600, 900);
+      g.shadowBlur = 0;
+    }
+    g.restore();
     return;
   }
+
   if (page.bgType === "solid") {
-    // Upgrade legacy bright green automatically to soothing eye-care matte green board
     const col = page.bgValue === "#86b94c" ? "#1f3d2f" : (page.bgValue || "#1f3d2f");
     g.fillStyle = col;
-    g.fillRect(0, 0, 1600, 900);
-    // Subtle soft anti-glare vignette for dark/chalkboards
+    g.fillRect(0, 0, VW, VH);
     if (["#1f3d2f", "#16202e", "#1a1c20", "#1e293b"].includes(col)) {
-      const grad = g.createRadialGradient(800, 450, 180, 800, 450, 950);
+      const grad = g.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * 0.15, VW / 2, VH / 2, Math.max(VW, VH) * 0.75);
       grad.addColorStop(0, "rgba(255,255,255,0.04)");
       grad.addColorStop(1, "rgba(0,0,0,0.28)");
-      g.fillStyle = grad; g.fillRect(0, 0, 1600, 900);
+      g.fillStyle = grad; g.fillRect(0, 0, VW, VH);
     }
     return;
   }
 
-  // Eye-Care Patterned Backgrounds
+  // Infinite World-Space Patterned Backgrounds
   const p = page.bgValue;
   const darkSet = ["darkgrid", "darkdots", "polar"];
   g.fillStyle = darkSet.includes(p) ? "#131c2b" : (p === "lined" ? "#f7f3e6" : "#f8fafc");
-  g.fillRect(0, 0, 1600, 900);
+  g.fillRect(0, 0, VW, VH);
+
+  const tl = screenToWorld(0, 0);
+  const br = screenToWorld(VW, VH);
+  const wL = tl.x, wT = tl.y, wR = br.x, wB = br.y;
+
+  g.save();
+  applyCamera(g);
   g.strokeStyle = darkSet.includes(p) ? "rgba(56,189,248,0.16)" : "rgba(100,116,139,0.22)";
-  g.lineWidth = 1;
+  g.lineWidth = 1 / APP.zoom;
 
   if (p === "grid" || p === "darkgrid") {
-    for (let x = 0; x <= 1600; x += 40) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 900); g.stroke(); }
-    for (let y = 0; y <= 900; y += 40) { g.beginPath(); g.moveTo(0, y); g.lineTo(1600, y); g.stroke(); }
+    const step = APP.zoom < 0.35 ? 160 : APP.zoom < 0.7 ? 80 : 40;
+    const sx = Math.floor(wL / step) * step, sy = Math.floor(wT / step) * step;
+    g.beginPath();
+    for (let x = sx; x <= wR; x += step) { g.moveTo(x, wT); g.lineTo(x, wB); }
+    for (let y = sy; y <= wB; y += step) { g.moveTo(wL, y); g.lineTo(wR, y); }
+    g.stroke();
   } else if (p === "dots" || p === "darkdots") {
-    g.fillStyle = p === "darkdots" ? "rgba(148,163,184,0.35)" : "rgba(71,85,105,0.35)";
-    for (let x = 40; x < 1600; x += 36) for (let y = 40; y < 900; y += 36) {
-      g.beginPath(); g.arc(x, y, 1.8, 0, Math.PI * 2); g.fill();
-    }
-  } else if (p === "iso") {
-    g.strokeStyle = "rgba(99,102,241,0.18)";
-    for (let x = -900; x <= 2500; x += 50) {
-      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 900 * 1.732, 900); g.stroke();
-      g.beginPath(); g.moveTo(x, 0); g.lineTo(x - 900 * 1.732, 900); g.stroke();
-    }
-    for (let y = 0; y <= 900; y += 43.3) { g.beginPath(); g.moveTo(0, y); g.lineTo(1600, y); g.stroke(); }
-  } else if (p === "polar") {
-    for (let r = 60; r <= 420; r += 60) { g.beginPath(); g.arc(800, 450, r, 0, Math.PI * 2); g.stroke(); }
-    for (let a = 0; a < 360; a += 30) {
-      const rad = (a * Math.PI) / 180;
-      g.beginPath(); g.moveTo(800, 450); g.lineTo(800 + Math.cos(rad) * 440, 450 + Math.sin(rad) * 440); g.stroke();
+    const step = APP.zoom < 0.4 ? 120 : 40;
+    const sx = Math.floor(wL / step) * step, sy = Math.floor(wT / step) * step;
+    g.fillStyle = p === "darkdots" ? "rgba(148,163,184,0.38)" : "rgba(71,85,105,0.38)";
+    const r = Math.max(1.4, 2 / APP.zoom);
+    for (let x = sx; x <= wR; x += step) {
+      for (let y = sy; y <= wB; y += step) {
+        g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      }
     }
   } else if (p === "lined") {
-    for (let y = 80; y < 900; y += 44) { g.beginPath(); g.moveTo(0, y); g.lineTo(1600, y); g.stroke(); }
-    g.strokeStyle = "rgba(239,68,68,0.45)"; g.beginPath(); g.moveTo(140, 0); g.lineTo(140, 900); g.stroke();
+    const step = 44, sy = Math.floor(wT / step) * step;
+    g.beginPath();
+    for (let y = sy; y <= wB; y += step) { g.moveTo(wL, y); g.lineTo(wR, y); }
+    g.stroke();
+    g.strokeStyle = "rgba(239,68,68,0.45)";
+    g.beginPath(); g.moveTo(140, wT); g.lineTo(140, wB); g.stroke();
   } else if (p === "english4") {
-    for (let y = 80; y < 860; y += 110) {
+    const step = 110, sy = Math.floor(wT / step) * step;
+    for (let y = sy; y <= wB; y += step) {
       ["#ef4444", "#3b82f6", "#3b82f6", "#ef4444"].forEach((col, i) => {
-        g.strokeStyle = col; g.beginPath(); g.moveTo(40, y + i * 22); g.lineTo(1560, y + i * 22); g.stroke();
+        g.strokeStyle = col; g.beginPath(); g.moveTo(wL, y + i * 22); g.lineTo(wR, y + i * 22); g.stroke();
       });
     }
+  } else if (p === "iso") {
+    const step = 50, hSpan = wB - wT;
+    const sx = Math.floor((wL - hSpan * 1.732) / step) * step;
+    const ex = wR + hSpan * 1.732;
+    g.strokeStyle = "rgba(99,102,241,0.18)";
+    g.beginPath();
+    for (let x = sx; x <= ex; x += step) {
+      g.moveTo(x, wT); g.lineTo(x + hSpan * 1.732, wB);
+      g.moveTo(x, wT); g.lineTo(x - hSpan * 1.732, wB);
+    }
+    const sy = Math.floor(wT / 43.3) * 43.3;
+    for (let y = sy; y <= wB; y += 43.3) { g.moveTo(wL, y); g.lineTo(wR, y); }
+    g.stroke();
   } else if (p === "stave") {
+    const step = 140, sy = Math.floor(wT / step) * step;
     g.strokeStyle = "#334155";
-    for (let y = 100; y < 850; y += 140)
-      for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(60, y + i * 16); g.lineTo(1540, y + i * 16); g.stroke(); }
+    g.beginPath();
+    for (let y = sy; y <= wB; y += step)
+      for (let i = 0; i < 5; i++) { g.moveTo(wL, y + i * 16); g.lineTo(wR, y + i * 16); }
+    g.stroke();
+  } else if (p === "polar") {
+    for (let r = 60; r <= 1200; r += 60) { g.beginPath(); g.arc(800, 450, r, 0, Math.PI * 2); g.stroke(); }
+    for (let a = 0; a < 360; a += 30) {
+      const rad = (a * Math.PI) / 180;
+      g.beginPath(); g.moveTo(800, 450); g.lineTo(800 + Math.cos(rad) * 1200, 450 + Math.sin(rad) * 1200); g.stroke();
+    }
   } else if (p === "chess") {
     const s = 90, ox = 440, oy = 90;
     for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
@@ -583,6 +663,7 @@ function drawBackground(g, page) {
     g.beginPath(); g.moveTo(800, 60); g.lineTo(800, 840); g.stroke();
     g.beginPath(); g.arc(800, 450, 110, 0, Math.PI * 2); g.stroke();
   }
+  g.restore();
 }
 
 function drawObject(g, o) {
@@ -769,33 +850,81 @@ function drawShape(g, o) {
 }
 
 /* ============================================================================
-   5. POINTER EVENTS + TRUE PARTIAL ERASER + SMART SHAPE RECOGNIZER
+   5. MULTI-TOUCH TWO-FINGER DRAG & PINCH ZOOM + MOUSE WHEEL ZOOM + DRAWING
    ============================================================================ */
-function getCanvasCoords(e) {
+const activePointers = new Map(); // pointerId -> { x, y }
+let pinchState = null;
+let gestureLock = false; // prevents stray stroke when lifting one finger after 2-finger pan/zoom
+
+function startTwoFingerGesture() {
+  // Cancel any in-progress 1-finger stroke cleanly so 2-finger pan leaves zero marks
+  APP.drawing = false;
+  APP.currentPoints = [];
+  APP.dragState = null;
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+  const pts = Array.from(activePointers.values());
   const rect = mainCanvas.getBoundingClientRect();
-  const sx = ((e.clientX - rect.left) / rect.width) * 1600;
-  const sy = ((e.clientY - rect.top) / rect.height) * 900;
-  return { x: (sx - 800 - APP.panX) / APP.zoom + 800, y: (sy - 450 - APP.panY) / APP.zoom + 450 };
+  const x1 = pts[0].x - rect.left, y1 = pts[0].y - rect.top;
+  const x2 = pts[1].x - rect.left, y2 = pts[1].y - rect.top;
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+  const dist = Math.max(10, Math.hypot(x2 - x1, y2 - y1));
+  const wMid = screenToWorld(mx, my);
+
+  pinchState = { dist, zoom: APP.zoom, worldX: wMid.x, worldY: wMid.y };
+  gestureLock = true;
+  render();
 }
 
-let activeTouches = new Set();
+function updateTwoFingerGesture() {
+  if (!pinchState || activePointers.size < 2) return;
+  const pts = Array.from(activePointers.values());
+  const rect = mainCanvas.getBoundingClientRect();
+  const x1 = pts[0].x - rect.left, y1 = pts[0].y - rect.top;
+  const x2 = pts[1].x - rect.left, y2 = pts[1].y - rect.top;
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+  const dist = Math.max(10, Math.hypot(x2 - x1, y2 - y1));
+
+  const newZoom = Math.max(0.15, Math.min(5.0, pinchState.zoom * (dist / pinchState.dist)));
+  APP.zoom = newZoom;
+  // Keep exact world point anchored under the moving midpoint (simultaneous pan + zoom!)
+  APP.panX = mx - VW / 2 - (pinchState.worldX - 800) * newZoom;
+  APP.panY = my - VH / 2 - (pinchState.worldY - 450) * newZoom;
+  syncZoomUI();
+  render();
+}
+
 mainCanvas.addEventListener("pointerdown", (e) => {
   closePopups(); togglePinPopover(false);
-  activeTouches.add(e.pointerId);
-  if (activeTouches.size >= 3) { APP.tool = "eraser"; APP.eraserMode = "precision"; }
+  mainCanvas.setPointerCapture?.(e.pointerId);
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-  const pt = getCanvasCoords(e);
-  if (APP.tool === "roam") {
+  if (activePointers.size === 2) {
+    startTwoFingerGesture();
+    return;
+  }
+  if (activePointers.size >= 3) {
+    pinchState = null;
+    APP.tool = "eraser"; APP.eraserMode = "precision";
+    return;
+  }
+  if (gestureLock) return;
+
+  // Middle click OR Space+Drag OR Roam tool -> Infinite Pan
+  if (e.button === 1 || APP.spaceDown || APP.tool === "roam") {
     APP.dragState = { mode: "pan", sx: e.clientX, sy: e.clientY, px: APP.panX, py: APP.panY };
     return;
   }
+
+  const pt = getCanvasCoords(e);
   if (APP.tool === "select") {
     const page = pageNow();
     if (APP.selectedId) {
       const sel = page.objects.find((o) => o.id === APP.selectedId);
       if (sel && !sel.locked) {
         const b = getBounds(sel);
-        if (Math.hypot(pt.x - (b.x + b.w + 6), pt.y - (b.y + b.h + 6)) < 22) {
+        if (Math.hypot(pt.x - (b.x + b.w + 6 / APP.zoom), pt.y - (b.y + b.h + 6 / APP.zoom)) < 24 / APP.zoom) {
           pushUndo();
           APP.dragState = { mode: "resize", obj: sel, ox: pt.x, oy: pt.y, orig: JSON.parse(JSON.stringify(sel)) };
           return;
@@ -806,13 +935,15 @@ mainCanvas.addEventListener("pointerdown", (e) => {
     for (let i = page.objects.length - 1; i >= 0; i--) {
       const o = page.objects[i]; if (o.kind === "erase") continue;
       const b = getBounds(o);
-      if (pt.x >= b.x - 10 && pt.x <= b.x + b.w + 10 && pt.y >= b.y - 10 && pt.y <= b.y + b.h + 10) { hit = o; break; }
+      const pad = 12 / APP.zoom;
+      if (pt.x >= b.x - pad && pt.x <= b.x + b.w + pad && pt.y >= b.y - pad && pt.y <= b.y + b.h + pad) { hit = o; break; }
     }
     APP.selectedId = hit ? hit.id : null;
     if (hit && hit.hyperlink && e.detail === 2) window.open(hit.hyperlink, "_blank");
     else if (hit && !hit.locked) { pushUndo(); APP.dragState = { mode: "move", obj: hit, sx: pt.x, sy: pt.y }; }
     render(); return;
   }
+
   if (APP.tool === "text") {
     if (APP.textSubMode === "handwrite") { APP.drawing = true; APP.currentPoints = [pt]; return; }
     const val = prompt(APP.textSubMode === "banner" ? "Banner Title:" : "Enter Text:");
@@ -833,30 +964,34 @@ mainCanvas.addEventListener("pointerdown", (e) => {
   if (APP.tool === "pen" || APP.tool === "eraser" || APP.tool === "shape") {
     APP.drawing = true;
     APP.currentPoints = [pt];
-    if (APP.tool === "eraser" && APP.eraserMode === "precision") {
-      render(APP.currentPoints);
-    } else if (APP.tool === "eraser" && APP.eraserMode === "object") {
-      eraseWholeObjectAt(pt);
-    }
+    if (APP.tool === "eraser" && APP.eraserMode === "precision") render(APP.currentPoints);
+    else if (APP.tool === "eraser" && APP.eraserMode === "object") eraseWholeObjectAt(pt);
   }
 });
 
 let lastCursorEmit = 0;
 mainCanvas.addEventListener("pointermove", (e) => {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  if (activePointers.size === 2 && pinchState) {
+    updateTwoFingerGesture();
+    return;
+  }
+  if (gestureLock) return;
+
   const pt = getCanvasCoords(e);
   if (Date.now() - lastCursorEmit > 45 && APP.pin) {
     lastCursorEmit = Date.now();
     socket.emit("cursor_move", { x: pt.x, y: pt.y, color: APP.myColor });
   }
 
-  // Show live circular eraser cursor preview even when hovering
   if (APP.tool === "eraser" && APP.eraserMode === "precision") {
-    octx.clearRect(0, 0, 1600, 900);
-    octx.save();
-    octx.translate(800 + APP.panX, 450 + APP.panY); octx.scale(APP.zoom, APP.zoom); octx.translate(-800, -450);
-    octx.strokeStyle = "#ffffff"; octx.lineWidth = 2; octx.setLineDash([4, 3]);
-    octx.beginPath(); octx.arc(pt.x, pt.y, APP.eraserSize / 2, 0, Math.PI * 2); octx.stroke();
-    octx.restore();
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+    applyCamera(octx);
+    octx.strokeStyle = "#ffffff"; octx.lineWidth = 2 / APP.zoom; octx.setLineDash([4 / APP.zoom, 3 / APP.zoom]);
+    octx.beginPath(); octx.arc(pt.x, pt.y, (APP.eraserSize / APP.zoom) / 2, 0, Math.PI * 2); octx.stroke();
   }
 
   if (APP.dragState) {
@@ -884,7 +1019,6 @@ mainCanvas.addEventListener("pointermove", (e) => {
   if (!APP.drawing) return;
   APP.currentPoints.push(pt);
 
-  // TRUE PARTIAL ERASER LIVE UPDATE (only deletes touched pixels!)
   if (APP.tool === "eraser" && APP.eraserMode === "precision") {
     render(APP.currentPoints);
     return;
@@ -894,9 +1028,9 @@ mainCanvas.addEventListener("pointermove", (e) => {
     return;
   }
 
-  octx.clearRect(0, 0, 1600, 900);
-  octx.save();
-  octx.translate(800 + APP.panX, 450 + APP.panY); octx.scale(APP.zoom, APP.zoom); octx.translate(-800, -450);
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  applyCamera(octx);
 
   if (APP.tool === "pen" || (APP.tool === "text" && APP.textSubMode === "handwrite")) {
     drawStroke(octx, {
@@ -917,15 +1051,18 @@ mainCanvas.addEventListener("pointermove", (e) => {
     }
   } else if (APP.tool === "eraser" && APP.eraserMode === "area") {
     const s = APP.currentPoints[0];
-    octx.strokeStyle = "#ef4444"; octx.setLineDash([6, 4]);
+    octx.strokeStyle = "#ef4444"; octx.lineWidth = 2 / APP.zoom; octx.setLineDash([6 / APP.zoom, 4 / APP.zoom]);
     octx.strokeRect(s.x, s.y, pt.x - s.x, pt.y - s.y);
   }
-  octx.restore();
 });
 
-window.addEventListener("pointerup", (e) => {
-  activeTouches.delete(e.pointerId);
-  octx.clearRect(0, 0, 1600, 900);
+function handlePointerEnd(e) {
+  activePointers.delete(e.pointerId);
+  if (activePointers.size < 2) pinchState = null;
+  if (activePointers.size === 0) gestureLock = false;
+
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
 
   if (APP.dragState) {
     if (APP.dragState.mode !== "pan") emitBoard("update_page_objects", { pageIndex: APP.currentPage, objects: pageNow().objects });
@@ -938,7 +1075,7 @@ window.addEventListener("pointerup", (e) => {
 
   if (APP.tool === "eraser" && APP.eraserMode === "precision" && pts.length >= 1) {
     pushUndo();
-    const obj = { id: uid(), kind: "erase", size: APP.eraserSize, points: pts };
+    const obj = { id: uid(), kind: "erase", size: APP.eraserSize / APP.zoom, points: pts };
     pageNow().objects.push(obj);
     emitBoard("add_object", { pageIndex: APP.currentPage, obj });
     render();
@@ -980,12 +1117,66 @@ window.addEventListener("pointerup", (e) => {
       pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); render();
     }
   }
-});
+}
+window.addEventListener("pointerup", handlePointerEnd);
+window.addEventListener("pointercancel", handlePointerEnd);
+
+// Mouse Wheel & Laptop Trackpad Zoom / Pan
+mainCanvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const rect = mainCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+
+  // Laptop trackpad 2-finger scroll (non-ctrl, horizontal or smooth delta) -> Pan when Shift or horizontal; Zoom on Pinch(ctrlKey) or Mouse Wheel
+  if (!e.ctrlKey && Math.abs(e.deltaX) > 0) {
+    APP.panX -= e.deltaX;
+    APP.panY -= e.deltaY;
+    render();
+    return;
+  }
+
+  // Zoom anchored smoothly at cursor position
+  const before = screenToWorld(sx, sy);
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  const newZoom = Math.max(0.15, Math.min(5.0, APP.zoom * factor));
+  APP.zoom = newZoom;
+  APP.panX = sx - VW / 2 - (before.x - 800) * newZoom;
+  APP.panY = sy - VH / 2 - (before.y - 450) * newZoom;
+  syncZoomUI();
+  render();
+}, { passive: false });
+
+// Zoom Pill Controls
+function syncZoomUI() {
+  const pct = Math.round(APP.zoom * 100);
+  document.getElementById("zoomPct").textContent = `${pct}%`;
+  document.getElementById("zoomQuickLbl").textContent = `${pct}%`;
+  document.getElementById("zoomSlider").value = Math.max(15, Math.min(500, pct));
+}
+function setZoom(v) {
+  const newZoom = Math.max(0.15, Math.min(5.0, Number(v) / 100));
+  const center = getViewportCenterWorld();
+  APP.zoom = newZoom;
+  APP.panX = -(center.x - 800) * newZoom;
+  APP.panY = -(center.y - 450) * newZoom;
+  syncZoomUI();
+  render();
+}
+function zoomStep(delta) {
+  setZoom(Math.round((APP.zoom + delta) * 100));
+}
+function resetView() {
+  APP.panX = 0; APP.panY = 0; APP.zoom = 1;
+  syncZoomUI();
+  render();
+}
 
 // Laser Fade
 setInterval(() => {
   if (!APP.laserStrokes.length) return;
-  octx.clearRect(0, 0, 1600, 900);
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  applyCamera(octx);
   APP.laserStrokes = APP.laserStrokes.filter((l) => {
     l.alpha -= 0.06; if (l.alpha <= 0) return false;
     octx.save(); octx.globalAlpha = l.alpha; octx.strokeStyle = "#ff2a6d"; octx.shadowColor = "#ff2a6d"; octx.shadowBlur = 14; octx.lineWidth = 6;
@@ -1020,7 +1211,7 @@ function eraseWholeObjectAt(pt) {
   const before = page.objects.length;
   page.objects = page.objects.filter((o) => {
     if (o.locked || o.kind === "erase") return true;
-    if (o.kind === "stroke") return !o.points.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < 18);
+    if (o.kind === "stroke") return !o.points.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < 18 / APP.zoom);
     const b = getBounds(o);
     return !(pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h);
   });
@@ -1049,10 +1240,11 @@ function shiftObject(o, dx, dy) {
   else { o.x += dx; o.y += dy; }
 }
 function positionSelectBar(b) {
-  const bar = document.getElementById("selectBar"), rect = mainCanvas.getBoundingClientRect();
+  const bar = document.getElementById("selectBar");
   bar.classList.remove("hidden");
-  bar.style.left = `${Math.min(rect.width - 360, Math.max(10, (b.x / 1600) * rect.width))}px`;
-  bar.style.top = `${Math.max(60, (b.y / 900) * rect.height - 44)}px`;
+  const sp = worldToScreen(b.x, b.y);
+  bar.style.left = `${Math.min(VW - 360, Math.max(10, sp.x))}px`;
+  bar.style.top = `${Math.max(60, sp.y - 46)}px`;
 }
 
 function objAction(act) {
@@ -1094,7 +1286,9 @@ function setTool(t) {
   APP.tool = t;
   document.querySelectorAll(".dock-center .dock-btn").forEach((b) => b.classList.toggle("active", b.dataset.tool === t));
   toggleRoamMap(t === "roam");
-  octx.clearRect(0, 0, 1600, 900);
+  mainCanvas.style.cursor = t === "roam" ? "grab" : "crosshair";
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
   render();
 }
 function onPenBtnClick() { setTool("pen"); togglePopup("penPanel"); }
@@ -1124,7 +1318,6 @@ function handleSlideClear(el) {
     emitBoard("clear_page", { pageIndex: APP.currentPage }); el.value = 0; closePopups(); render(); showToast("Page cleared!");
   }
 }
-
 function togglePopup(id) {
   const target = document.getElementById(id), wasHidden = target.classList.contains("hidden");
   closePopups(); if (wasHidden) target.classList.remove("hidden");
@@ -1136,7 +1329,7 @@ function closePopups() {
 }
 
 /* ============================================================================
-   7. START MENU & VISUAL TREASURE CHEST (EYE-CARE BACKGROUNDS & SVG ICONS)
+   7. START MENU & VISUAL TREASURE CHEST
    ============================================================================ */
 function showMenuTab(tab) {
   const c = document.getElementById("menuTabContent");
@@ -1163,7 +1356,7 @@ function showMenuTab(tab) {
       <button class="menu-action" onclick="APP.appMode='preparation'; closePopups()">🛠 Preparation Mode</button>
       <button class="menu-action" onclick="toggleDesktopMode(); closePopups()">🖥 Desktop Screen Annotate</button>`;
   } else if (tab === "help") {
-    c.innerHTML = `<div style="font-size:12px;line-height:1.7;color:#cbd5e1"><b>Ctrl+Z / Ctrl+Y:</b> Undo / Redo<br><b>Alt+P / Alt+E / Alt+S / Alt+M:</b> Pen / Eraser / Select / Roam<br><b>← / →:</b> Prev / Next Page<br><b>3-Finger Touch:</b> Precision Eraser</div>`;
+    c.innerHTML = `<div style="font-size:12px;line-height:1.7;color:#cbd5e1"><b>2-Finger Drag / Pinch:</b> Infinite Pan & Zoom<br><b>Space + Drag / Mouse Wheel:</b> Pan & Zoom<br><b>Ctrl+Z / Ctrl+Y:</b> Undo / Redo<br><b>Alt+P / Alt+E / Alt+S / Alt+M:</b> Pen / Eraser / Select / Roam</div>`;
   }
 }
 
@@ -1173,19 +1366,14 @@ function showChestTab(tab, btn) {
 
   if (tab === "bg") {
     const solids = [
-      ["#1f3d2f", "Eye-Care Matte Green Chalkboard"],
-      ["#16202e", "Eye-Care Deep Slate Dark"],
-      ["#1a1c20", "Anti-Glare Charcoal Black"],
-      ["#f7f3e6", "Warm Cream Eye-Care Paper"],
-      ["#ecf3f9", "Soft Pastel Sky"],
-      ["#edf7ef", "Soft Sage Mint"],
-      ["#ffffff", "Pure Whiteboard"],
+      ["#1f3d2f", "Eye-Care Matte Green"], ["#16202e", "Eye-Care Deep Slate"], ["#1a1c20", "Charcoal Black"],
+      ["#f7f3e6", "Warm Cream Paper"], ["#ecf3f9", "Soft Pastel Sky"], ["#edf7ef", "Soft Sage Mint"], ["#ffffff", "Pure Whiteboard"],
     ];
     const patterns = [
-      ["darkgrid", "Eye-Care Dark Grid", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#131c2b"/><path d="M15 0v40M30 0v40M45 0v40M0 13h60M0 26h60" stroke="#38bdf8" stroke-opacity=".35"/></svg>`],
-      ["grid", "Math Grid", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#f8fafc"/><path d="M15 0v40M30 0v40M45 0v40M0 13h60M0 26h60" stroke="#94a3b8" stroke-opacity=".5"/></svg>`],
-      ["darkdots", "Dark Dot Matrix", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#131c2b"/><circle cx="15" cy="12" r="1.5" fill="#94a3b8"/><circle cx="30" cy="12" r="1.5" fill="#94a3b8"/><circle cx="45" cy="12" r="1.5" fill="#94a3b8"/><circle cx="15" cy="28" r="1.5" fill="#94a3b8"/><circle cx="30" cy="28" r="1.5" fill="#94a3b8"/><circle cx="45" cy="28" r="1.5" fill="#94a3b8"/></svg>`],
-      ["dots", "Light Dot Matrix", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#f8fafc"/><circle cx="15" cy="12" r="1.5" fill="#64748b"/><circle cx="30" cy="12" r="1.5" fill="#64748b"/><circle cx="45" cy="12" r="1.5" fill="#64748b"/><circle cx="15" cy="28" r="1.5" fill="#64748b"/><circle cx="30" cy="28" r="1.5" fill="#64748b"/><circle cx="45" cy="28" r="1.5" fill="#64748b"/></svg>`],
+      ["darkgrid", "Infinite Dark Grid", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#131c2b"/><path d="M15 0v40M30 0v40M45 0v40M0 13h60M0 26h60" stroke="#38bdf8" stroke-opacity=".35"/></svg>`],
+      ["grid", "Infinite Math Grid", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#f8fafc"/><path d="M15 0v40M30 0v40M45 0v40M0 13h60M0 26h60" stroke="#94a3b8" stroke-opacity=".5"/></svg>`],
+      ["darkdots", "Infinite Dark Dots", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#131c2b"/><circle cx="15" cy="12" r="1.5" fill="#94a3b8"/><circle cx="30" cy="12" r="1.5" fill="#94a3b8"/><circle cx="45" cy="12" r="1.5" fill="#94a3b8"/><circle cx="15" cy="28" r="1.5" fill="#94a3b8"/><circle cx="30" cy="28" r="1.5" fill="#94a3b8"/><circle cx="45" cy="28" r="1.5" fill="#94a3b8"/></svg>`],
+      ["dots", "Infinite Light Dots", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#f8fafc"/><circle cx="15" cy="12" r="1.5" fill="#64748b"/><circle cx="30" cy="12" r="1.5" fill="#64748b"/><circle cx="45" cy="12" r="1.5" fill="#64748b"/><circle cx="15" cy="28" r="1.5" fill="#64748b"/><circle cx="30" cy="28" r="1.5" fill="#64748b"/><circle cx="45" cy="28" r="1.5" fill="#64748b"/></svg>`],
       ["lined", "Warm Cream Lined", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#f7f3e6"/><path d="M0 10h60M0 20h60M0 30h60" stroke="#94a3b8"/><line x1="12" y1="0" x2="12" y2="40" stroke="#ef4444" stroke-opacity=".6"/></svg>`],
       ["english4", "English 4-Line", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#fff"/><path d="M0 10h60M0 30h60" stroke="#ef4444"/><path d="M0 17h60M0 23h60" stroke="#3b82f6"/></svg>`],
       ["iso", "Isometric 3D Grid", `<svg viewBox="0 0 60 40" width="100%" height="100%"><rect width="60" height="40" fill="#f8fafc"/><path d="M0 0l60 40M0 40L60 0M0 20h60" stroke="#6366f1" stroke-opacity=".4"/></svg>`],
@@ -1197,7 +1385,7 @@ function showChestTab(tab, btn) {
     body.innerHTML = `<div class="bg-visual-grid">
       ${solids.map(([c, tip]) => `<button class="bg-thumb" style="background:${c}" onclick="setPageBackground('solid','${c}')" title="${tip}"></button>`).join("")}
       ${patterns.map(([id, tip, svg]) => `<button class="bg-thumb" onclick="setPageBackground('pattern','${id}')" title="${tip}">${svg}</button>`).join("")}
-      <button class="bg-thumb" style="background:#162238" onclick="document.getElementById('bgImageInput').click()" title="Upload Custom Background Image">
+      <button class="bg-thumb" style="background:#162238" onclick="document.getElementById('bgImageInput').click()" title="Upload Custom Background">
         <svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="#00f0ff" stroke-width="2"><rect x="4" y="6" width="24" height="20" rx="3"/><circle cx="11" cy="13" r="2.2"/><path d="M4 22l7-6 5 4 4-3 8 7"/></svg>
       </button>
     </div>`;
@@ -1209,7 +1397,7 @@ function showChestTab(tab, btn) {
       ["timer", "Timer & Stopwatch", `<circle cx="18" cy="20" r="10" fill="none" stroke="#00f0ff" stroke-width="2.2"/><path d="M14 6h8M18 6v4M18 20v-5l4 3" stroke="#00f0ff" stroke-width="2.2" stroke-linecap="round"/>`],
       ["clock", "Analog Clock", `<circle cx="18" cy="18" r="11" fill="none" stroke="#e2e8f0" stroke-width="2"/><path d="M18 11v7l5 3" stroke="#f43f5e" stroke-width="2.2" stroke-linecap="round"/>`],
       ["calendar", "Calendar", `<rect x="6" y="8" width="24" height="22" rx="3" fill="none" stroke="#a855f7" stroke-width="2"/><path d="M6 14h24M12 5v5M24 5v5" stroke="#a855f7" stroke-width="2"/>`],
-      ["scratchpad", "Pull-Down Scratchpad", `<rect x="6" y="6" width="24" height="18" rx="2" fill="#e2e8f0"/><path d="M11 16c3-4 6 3 10-3" stroke="#0f172a" stroke-width="2" fill="none"/><circle cx="18" cy="29" r="2.5" fill="none" stroke="#00f0ff" stroke-width="2"/>`],
+      ["scratchpad", "Scratchpad", `<rect x="6" y="6" width="24" height="18" rx="2" fill="#e2e8f0"/><path d="M11 16c3-4 6 3 10-3" stroke="#0f172a" stroke-width="2" fill="none"/><circle cx="18" cy="29" r="2.5" fill="none" stroke="#00f0ff" stroke-width="2"/>`],
       ["doccam", "Document Camera", `<rect x="5" y="11" width="26" height="17" rx="3" fill="none" stroke="#22c55e" stroke-width="2"/><circle cx="18" cy="19.5" r="4.5" fill="none" stroke="#22c55e" stroke-width="2"/><path d="M12 11l2-4h8l2 4" stroke="#22c55e" stroke-width="2" fill="none"/>`],
       ["mindmap", "Mind Map", `<circle cx="18" cy="18" r="4" fill="#00f0ff"/><circle cx="7" cy="10" r="3" fill="#6366f1"/><circle cx="29" cy="10" r="3" fill="#ec4899"/><circle cx="29" cy="27" r="3" fill="#22c55e"/><path d="M15 16L9 12M21 16l6-4M21 20l6 5" stroke="#94a3b8" stroke-width="1.8"/>`],
       ["snip", "Capture Snapshot", `<rect x="6" y="8" width="24" height="20" rx="2" fill="none" stroke="#f97316" stroke-width="2" stroke-dasharray="4 3"/><circle cx="18" cy="18" r="3" fill="#f97316"/>`],
@@ -1225,11 +1413,11 @@ function showChestTab(tab, btn) {
       ["compass", "Geometry Compass", `<path d="M18 6l-9 24M18 6l9 24M11 21h14" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round"/><circle cx="18" cy="6" r="2.5" fill="#00f0ff"/>`],
       ["grapher", "Math Function Grapher", `<path d="M6 28V6M6 28h24" stroke="#94a3b8" stroke-width="2"/><path d="M8 24q6-18 11 0t10-12" stroke="#f43f5e" stroke-width="2.4" fill="none"/>`],
       ["formula", "Math Formula", `<text x="18" y="25" text-anchor="middle" font-size="22" font-weight="900" fill="#a855f7">∑</text>`],
-      ["circuit", "Physics Circuit Simulator", `<circle cx="18" cy="14" r="7" fill="rgba(250,204,21,0.3)" stroke="#facc15" stroke-width="2"/><path d="M15 21h6M16 25h4M6 18h5M25 18h5" stroke="#facc15" stroke-width="2" stroke-linecap="round"/>`],
-      ["vectors", "Physics Force Vectors", `<path d="M7 28L25 10M18 10h7v7" stroke="#ef4444" stroke-width="2.4" fill="none"/><path d="M7 28h18M7 28V12" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="3 2"/>`],
+      ["circuit", "Circuit Simulator", `<circle cx="18" cy="14" r="7" fill="rgba(250,204,21,0.3)" stroke="#facc15" stroke-width="2"/><path d="M15 21h6M16 25h4M6 18h5M25 18h5" stroke="#facc15" stroke-width="2" stroke-linecap="round"/>`],
+      ["vectors", "Force Vectors", `<path d="M7 28L25 10M18 10h7v7" stroke="#ef4444" stroke-width="2.4" fill="none"/><path d="M7 28h18M7 28V12" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="3 2"/>`],
       ["periodic", "Periodic Table", `<rect x="5" y="7" width="8" height="8" rx="1.5" fill="#6366f1"/><rect x="14" y="15" width="8" height="8" rx="1.5" fill="#06b6d4"/><rect x="23" y="7" width="8" height="8" rx="1.5" fill="#ec4899"/><rect x="5" y="17" width="8" height="8" rx="1.5" fill="#22c55e"/><rect x="23" y="17" width="8" height="8" rx="1.5" fill="#f59e0b"/>`],
-      ["atom", "Bohr Atomic Model", `<ellipse cx="18" cy="18" rx="12" ry="5" transform="rotate(45 18 18)" fill="none" stroke="#38bdf8" stroke-width="1.6"/><ellipse cx="18" cy="18" rx="12" ry="5" transform="rotate(-45 18 18)" fill="none" stroke="#38bdf8" stroke-width="1.6"/><circle cx="18" cy="18" r="3.5" fill="#ef4444"/>`],
-      ["chemlab", "Chemistry Beaker Lab", `<path d="M12 6h12M14 6v9l-6 12a2 2 0 0 0 2 3h16a2 2 0 0 0 2-3l-6-12V6" fill="none" stroke="#e2e8f0" stroke-width="2"/><path d="M10 23h16l2 5H8z" fill="#38bdf8" fill-opacity=".6"/>`],
+      ["atom", "Bohr Atom", `<ellipse cx="18" cy="18" rx="12" ry="5" transform="rotate(45 18 18)" fill="none" stroke="#38bdf8" stroke-width="1.6"/><ellipse cx="18" cy="18" rx="12" ry="5" transform="rotate(-45 18 18)" fill="none" stroke="#38bdf8" stroke-width="1.6"/><circle cx="18" cy="18" r="3.5" fill="#ef4444"/>`],
+      ["chemlab", "Chemistry Beaker", `<path d="M12 6h12M14 6v9l-6 12a2 2 0 0 0 2 3h16a2 2 0 0 0 2-3l-6-12V6" fill="none" stroke="#e2e8f0" stroke-width="2"/><path d="M10 23h16l2 5H8z" fill="#38bdf8" fill-opacity=".6"/>`],
     ];
     body.innerHTML = `<div class="tool-svg-grid">${subs.map(([id, tip, svg]) =>
       `<button class="tool-svg-card" onclick="spawnWidget('${id}')" title="${tip}"><svg viewBox="0 0 36 36" width="34" height="34">${svg}</svg></button>`
@@ -1250,7 +1438,6 @@ function setSubjectMode(mode) {
 }
 function setPageBackground(bgType, bgValue) {
   const p = pageNow(); p.bgType = bgType; p.bgValue = bgValue;
-  // Auto-switch ink contrast if switching between light/dark board
   const darkBgs = ["#1f3d2f", "#16202e", "#1a1c20", "darkgrid", "darkdots", "polar", "pitch"];
   if (darkBgs.includes(bgValue) && APP.baseColor === "#111827") pickColor("#ffffff");
   else if (!darkBgs.includes(bgValue) && bgType !== "image" && APP.baseColor === "#ffffff") pickColor("#111827");
@@ -1267,7 +1454,8 @@ function buildResourceDrawer() {
   ).join("");
 }
 function insertSticker(em) {
-  pushUndo(); const obj = { id: uid(), kind: "text", x: 760, y: 460, text: em, size: 78, color: "#fff" };
+  const c = getViewportCenterWorld(); pushUndo();
+  const obj = { id: uid(), kind: "text", x: c.x, y: c.y, text: em, size: 78, color: "#fff" };
   pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); closePopups(); render();
 }
 function openWebImageSearch() {
@@ -1276,7 +1464,7 @@ function openWebImageSearch() {
 }
 
 /* ============================================================================
-   8. UPGRADED WIDGETS: FULL SCIENTIFIC CALCULATOR, PRO TIMER & LABS
+   8. WIDGETS: SCIENTIFIC CALCULATOR, PRO TIMER & LABS (STAMP AT CURRENT VIEW)
    ============================================================================ */
 function spawnWidget(type) {
   closePopups();
@@ -1307,10 +1495,7 @@ function spawnWidget(type) {
   const templates = {
     calc: [`Scientific Calculator`, `
       <div class="sci-calc">
-        <div class="sci-screen">
-          <div class="sci-expr">0</div>
-          <div class="sci-val">0</div>
-        </div>
+        <div class="sci-screen"><div class="sci-expr">0</div><div class="sci-val">0</div></div>
         <div class="sci-top-bar">
           <button class="chip" onclick="sciToggleDeg(this)">DEG</button>
           <button class="chip" onclick="sciStampToBoard(this)">📌 Stamp to Board</button>
@@ -1321,37 +1506,31 @@ function spawnWidget(type) {
           <button class="c-btn fn" onclick="sciPress(this,'tan(')">tan</button>
           <button class="c-btn fn" onclick="sciPress(this,'log(')">log</button>
           <button class="c-btn fn" onclick="sciPress(this,'ln(')">ln</button>
-
           <button class="c-btn fn" onclick="sciPress(this,'√(')">√x</button>
           <button class="c-btn fn" onclick="sciPress(this,'^2')">x²</button>
           <button class="c-btn fn" onclick="sciPress(this,'^3')">x³</button>
           <button class="c-btn fn" onclick="sciPress(this,'^')">xʸ</button>
           <button class="c-btn fn" onclick="sciPress(this,'!')">n!</button>
-
           <button class="c-btn fn" onclick="sciPress(this,'(')">(</button>
           <button class="c-btn fn" onclick="sciPress(this,')')">)</button>
           <button class="c-btn fn" onclick="sciPress(this,'π')">π</button>
           <button class="c-btn fn" onclick="sciPress(this,'e')">e</button>
           <button class="c-btn fn" onclick="sciPress(this,'1/(')">1/x</button>
-
           <button class="c-btn" onclick="sciPress(this,'7')">7</button>
           <button class="c-btn" onclick="sciPress(this,'8')">8</button>
           <button class="c-btn" onclick="sciPress(this,'9')">9</button>
           <button class="c-btn ac" onclick="sciBack(this)">⌫</button>
           <button class="c-btn ac" onclick="sciClear(this)">AC</button>
-
           <button class="c-btn" onclick="sciPress(this,'4')">4</button>
           <button class="c-btn" onclick="sciPress(this,'5')">5</button>
           <button class="c-btn" onclick="sciPress(this,'6')">6</button>
           <button class="c-btn op" onclick="sciPress(this,'×')">×</button>
           <button class="c-btn op" onclick="sciPress(this,'÷')">÷</button>
-
           <button class="c-btn" onclick="sciPress(this,'1')">1</button>
           <button class="c-btn" onclick="sciPress(this,'2')">2</button>
           <button class="c-btn" onclick="sciPress(this,'3')">3</button>
           <button class="c-btn op" onclick="sciPress(this,'+')">+</button>
           <button class="c-btn op" onclick="sciPress(this,'-')">−</button>
-
           <button class="c-btn" onclick="sciPress(this,'0')">0</button>
           <button class="c-btn" onclick="sciPress(this,'.')">.</button>
           <button class="c-btn fn" onclick="sciPress(this,'%')">%</button>
@@ -1380,7 +1559,7 @@ function spawnWidget(type) {
       </div>`],
     clock: [`Analog Clock`, `<canvas width="180" height="180" class="analog-clk"></canvas>`],
     calendar: [`Calendar`, `<div style="text-align:center;font-size:18px;font-weight:800;color:#00f0ff">${new Date().toDateString()}</div>`],
-    magnifier: [`Zoom Lens`, `<div style="display:flex;gap:6px"><button class="chip" onclick="setZoom(160)">160%</button><button class="chip" onclick="setZoom(220)">220%</button><button class="chip" onclick="resetView()">100%</button></div>`],
+    magnifier: [`Quick Zoom`, `<div style="display:flex;gap:6px"><button class="chip" onclick="setZoom(160)">160%</button><button class="chip" onclick="setZoom(250)">250%</button><button class="chip" onclick="resetView()">100%</button></div>`],
     scratchpad: [`Scratchpad`, `<canvas width="300" height="180" style="background:#fff;border-radius:8px;cursor:crosshair" class="mini-pad"></canvas><br><button class="chip" style="margin-top:6px" onclick="stampMiniCanvas(this)">Insert to Board</button>`],
     doccam: [`Live Document Camera`, `<video autoplay playsinline style="width:320px;border-radius:8px;background:#000" class="cam-vid"></video><div style="margin-top:6px;display:flex;gap:6px"><button class="chip" onclick="rotateCam(this)">↻ 90°</button><button class="chip" onclick="snapCamToBoard(this)">📸 Snap</button></div>`],
     mindmap: [`Mind Map Node`, `<input class="clean-input" placeholder="Topic Name" /><button class="chip" onclick="addMindNode(this)">+ Add Node</button>`],
@@ -1426,123 +1605,83 @@ function makeDraggable(el) {
   });
 }
 
-// Scientific Calculator Engine
+// Scientific Calculator
 function sciPress(btn, tok) {
   const box = btn.closest(".widget-box");
   box._expr = (box._expr || "") + tok;
   box.querySelector(".sci-expr").textContent = box._expr;
   box.querySelector(".sci-val").textContent = box._expr;
 }
-function sciClear(btn) {
-  const box = btn.closest(".widget-box");
-  box._expr = "";
-  box.querySelector(".sci-expr").textContent = "0";
-  box.querySelector(".sci-val").textContent = "0";
-}
-function sciBack(btn) {
-  const box = btn.closest(".widget-box");
-  box._expr = (box._expr || "").slice(0, -1);
-  box.querySelector(".sci-expr").textContent = box._expr || "0";
-  box.querySelector(".sci-val").textContent = box._expr || "0";
-}
-function sciToggleDeg(btn) {
-  const box = btn.closest(".widget-box");
-  box._deg = !box._deg;
-  btn.textContent = box._deg ? "DEG" : "RAD";
-}
-function fact(n) {
-  n = Math.floor(n); if (n < 0 || n > 170) return NaN;
-  let r = 1; for (let i = 2; i <= n; i++) r *= i; return r;
-}
+function sciClear(btn) { const b = btn.closest(".widget-box"); b._expr = ""; b.querySelector(".sci-expr").textContent = "0"; b.querySelector(".sci-val").textContent = "0"; }
+function sciBack(btn) { const b = btn.closest(".widget-box"); b._expr = (b._expr || "").slice(0, -1); b.querySelector(".sci-expr").textContent = b._expr || "0"; b.querySelector(".sci-val").textContent = b._expr || "0"; }
+function sciToggleDeg(btn) { const b = btn.closest(".widget-box"); b._deg = !b._deg; btn.textContent = b._deg ? "DEG" : "RAD"; }
+function fact(n) { n = Math.floor(n); if (n < 0 || n > 170) return NaN; let r = 1; for (let i = 2; i <= n; i++) r *= i; return r; }
 function sciEval(btn) {
-  const box = btn.closest(".widget-box");
-  const raw = box._expr || "";
+  const box = btn.closest(".widget-box"), raw = box._expr || "";
   if (!raw) return;
   try {
     const k = box._deg ? "(Math.PI/180)*" : "";
-    let js = raw
-      .replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-")
-      .replace(/π/g, "Math.PI").replace(/\be\b/g, "Math.E")
-      .replace(/√\(/g, "Math.sqrt(")
-      .replace(/sin\(/g, `Math.sin(${k}`).replace(/cos\(/g, `Math.cos(${k}`).replace(/tan\(/g, `Math.tan(${k}`)
-      .replace(/log\(/g, "Math.log10(").replace(/ln\(/g, "Math.log(")
-      .replace(/(\d+)!/g, "fact($1)")
-      .replace(/%/g, "/100")
-      .replace(/\^/g, "**");
+    let js = raw.replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-").replace(/π/g, "Math.PI").replace(/\be\b/g, "Math.E")
+      .replace(/√\(/g, "Math.sqrt(").replace(/sin\(/g, `Math.sin(${k}`).replace(/cos\(/g, `Math.cos(${k}`).replace(/tan\(/g, `Math.tan(${k}`)
+      .replace(/log\(/g, "Math.log10(").replace(/ln\(/g, "Math.log(").replace(/(\d+)!/g, "fact($1)").replace(/%/g, "/100").replace(/\^/g, "**");
     const ans = Function("fact", `"use strict"; return (${js});`)(fact);
     const clean = Number.isFinite(ans) ? Number(ans.toPrecision(10)).toString() : "Error";
     box.querySelector(".sci-expr").textContent = `${raw} =`;
     box.querySelector(".sci-val").textContent = clean;
     box._lastEq = `${raw} = ${clean}`;
     box._expr = clean === "Error" ? "" : clean;
-  } catch {
-    box.querySelector(".sci-val").textContent = "Syntax Err";
-  }
+  } catch { box.querySelector(".sci-val").textContent = "Syntax Err"; }
 }
 function sciStampToBoard(btn) {
-  const box = btn.closest(".widget-box");
+  const box = btn.closest(".widget-box"), c = getViewportCenterWorld();
   const text = box._lastEq || box.querySelector(".sci-val").textContent;
   pushUndo();
-  const obj = { id: uid(), kind: "text", x: 560, y: 400, text, size: 42, color: APP.penColor, bold: true };
+  const obj = { id: uid(), kind: "text", x: c.x - 100, y: c.y, text, size: 42, color: APP.penColor, bold: true };
   pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); render();
 }
 
-// Upgraded Timer & Stopwatch Engine
+// Timer
 function tmRender(box) {
   const s = Math.max(0, box._rem);
-  const m = Math.floor(s / 60), sec = s % 60;
-  box.querySelector(".timer-digits").textContent = `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+  box.querySelector(".timer-digits").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   const pct = box._mode === "down" ? (box._total > 0 ? (box._rem / box._total) * 100 : 0) : ((s % 60) / 60) * 100;
   box.querySelector(".timer-bar-fill").style.width = `${pct}%`;
 }
 function tmMode(btn, mode) {
   const box = btn.closest(".widget-box");
   clearInterval(box._int); box._running = false; box._mode = mode;
-  box.querySelectorAll(".timer-tabs button").forEach((b) => b.classList.remove("active"));
-  btn.classList.add("active");
+  box.querySelectorAll(".timer-tabs button").forEach((b) => b.classList.remove("active")); btn.classList.add("active");
   box.querySelector(".timer-inputs").classList.toggle("hidden", mode === "up");
   box._rem = mode === "down" ? box._total : 0;
-  box.querySelector(".timer-controls button").textContent = "▶ Start";
-  tmRender(box);
+  box.querySelector(".timer-controls button").textContent = "▶ Start"; tmRender(box);
 }
 function tmApplyInput(inp) {
-  const box = inp.closest(".widget-box");
-  const m = Number(box.querySelector(".tm-min").value) || 0;
-  const s = Number(box.querySelector(".tm-sec").value) || 0;
-  box._total = Math.max(1, m * 60 + s); box._rem = box._total; tmRender(box);
+  const b = inp.closest(".widget-box");
+  b._total = Math.max(1, (Number(b.querySelector(".tm-min").value) || 0) * 60 + (Number(b.querySelector(".tm-sec").value) || 0));
+  b._rem = b._total; tmRender(b);
 }
 function tmPreset(btn, mins) {
-  const box = btn.closest(".widget-box");
-  box._mode = "down"; box._total = mins * 60; box._rem = box._total;
-  box.querySelector(".tm-min").value = mins; box.querySelector(".tm-sec").value = 0;
-  tmRender(box);
+  const b = btn.closest(".widget-box"); b._mode = "down"; b._total = mins * 60; b._rem = b._total;
+  b.querySelector(".tm-min").value = mins; b.querySelector(".tm-sec").value = 0; tmRender(b);
 }
 function tmStartPause(btn) {
-  const box = btn.closest(".widget-box");
-  if (box._running) {
-    clearInterval(box._int); box._running = false; btn.textContent = "▶ Start"; return;
-  }
-  box._running = true; btn.textContent = "⏸ Pause";
-  box._int = setInterval(() => {
-    if (box._mode === "down") {
-      box._rem--;
-      if (box._rem <= 0) {
-        box._rem = 0; clearInterval(box._int); box._running = false;
-        btn.textContent = "▶ Start"; playFlipSound("bell"); showToast("⏱ Time is up!");
-      }
-    } else box._rem++;
-    tmRender(box);
+  const b = btn.closest(".widget-box");
+  if (b._running) { clearInterval(b._int); b._running = false; btn.textContent = "▶ Start"; return; }
+  b._running = true; btn.textContent = "⏸ Pause";
+  b._int = setInterval(() => {
+    if (b._mode === "down") {
+      b._rem--;
+      if (b._rem <= 0) { b._rem = 0; clearInterval(b._int); b._running = false; btn.textContent = "▶ Start"; playFlipSound("bell"); showToast("⏱ Time is up!"); }
+    } else b._rem++;
+    tmRender(b);
   }, 1000);
 }
 function tmReset(btn) {
-  const box = btn.closest(".widget-box");
-  clearInterval(box._int); box._running = false;
-  box._rem = box._mode === "down" ? box._total : 0;
-  box.querySelector(".timer-controls button").textContent = "▶ Start";
-  tmRender(box);
+  const b = btn.closest(".widget-box"); clearInterval(b._int); b._running = false;
+  b._rem = b._mode === "down" ? b._total : 0; b.querySelector(".timer-controls button").textContent = "▶ Start"; tmRender(b);
 }
 
-// Other Widget Helpers
+// Other Widget Helpers (all insert at current infinite viewport center!)
 function initAnalogClock(c) {
   const g = c.getContext("2d");
   const tick = () => {
@@ -1561,54 +1700,56 @@ function initMiniPad(c) {
   c.addEventListener("pointermove", (e) => { if (down) { g.lineWidth = 3; g.lineTo(e.offsetX, e.offsetY); g.stroke(); } });
   window.addEventListener("pointerup", () => (down = false));
 }
-function stampMiniCanvas(btn) { addImageObject(btn.closest(".widget-box").querySelector("canvas").toDataURL("image/png"), 600, 240, 380, 260); }
+function stampMiniCanvas(btn) { const c = getViewportCenterWorld(); addImageObject(btn.closest(".widget-box").querySelector("canvas").toDataURL("image/png"), c.x - 190, c.y - 130, 380, 260); }
 function initDocCam(vid) { navigator.mediaDevices?.getUserMedia({ video: { facingMode: "environment" } }).then((s) => (vid.srcObject = s)).catch(() => showToast("Camera unavailable.")); }
 function rotateCam(btn) { const v = btn.closest(".widget-box").querySelector("video"); v._rot = ((v._rot || 0) + 90) % 360; v.style.transform = `rotate(${v._rot}deg)`; }
 function snapCamToBoard(btn) {
-  const v = btn.closest(".widget-box").querySelector("video"), c = document.createElement("canvas");
+  const v = btn.closest(".widget-box").querySelector("video"), c = document.createElement("canvas"), ctr = getViewportCenterWorld();
   c.width = v.videoWidth || 640; c.height = v.videoHeight || 480;
-  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); addImageObject(c.toDataURL("image/png"), 380, 140, 640, 480);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); addImageObject(c.toDataURL("image/png"), ctr.x - 320, ctr.y - 240, 640, 480);
 }
 function addMindNode(btn) {
-  const txt = btn.previousElementSibling.value.trim() || "Topic"; pushUndo();
-  const obj = { id: uid(), kind: "text", x: 300 + Math.random() * 600, y: 240 + Math.random() * 320, text: txt, size: 32, banner: true };
+  const txt = btn.previousElementSibling.value.trim() || "Topic", c = getViewportCenterWorld(); pushUndo();
+  const obj = { id: uid(), kind: "text", x: c.x + (Math.random() - 0.5) * 200, y: c.y + (Math.random() - 0.5) * 160, text: txt, size: 32, banner: true };
   pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); render();
 }
 function stampMathLine(len) {
-  pushUndo(); const obj = { id: uid(), kind: "shape", shapeType: "line", x: 550, y: 450, w: len, h: 0, color: APP.penColor, size: 4 };
+  const c = getViewportCenterWorld(); pushUndo();
+  const obj = { id: uid(), kind: "shape", shapeType: "line", x: c.x - len / 2, y: c.y, w: len, h: 0, color: APP.penColor, size: 4 };
   pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); render();
 }
 function stampAngle(btn) {
-  const deg = Number(btn.parentElement.querySelector("input").value), rad = (-deg * Math.PI) / 180; pushUndo();
+  const deg = Number(btn.parentElement.querySelector("input").value), rad = (-deg * Math.PI) / 180, c = getViewportCenterWorld(); pushUndo();
   [
-    { id: uid(), kind: "shape", shapeType: "line", x: 700, y: 500, w: 200, h: 0, color: APP.penColor, size: 4 },
-    { id: uid(), kind: "shape", shapeType: "line", x: 700, y: 500, w: Math.cos(rad) * 200, h: Math.sin(rad) * 200, color: APP.penColor, size: 4 },
-    { id: uid(), kind: "text", x: 745, y: 482, text: `${deg}°`, size: 28, color: "#ef4444", bold: true },
+    { id: uid(), kind: "shape", shapeType: "line", x: c.x - 80, y: c.y + 40, w: 200, h: 0, color: APP.penColor, size: 4 },
+    { id: uid(), kind: "shape", shapeType: "line", x: c.x - 80, y: c.y + 40, w: Math.cos(rad) * 200, h: Math.sin(rad) * 200, color: APP.penColor, size: 4 },
+    { id: uid(), kind: "text", x: c.x - 35, y: c.y + 22, text: `${deg}°`, size: 28, color: "#ef4444", bold: true },
   ].forEach((o) => { pageNow().objects.push(o); emitBoard("add_object", { pageIndex: APP.currentPage, obj: o }); });
   render();
 }
 function stampCompassCircle(btn, deg) {
-  const r = Number(btn.parentElement.querySelector("input").value); pushUndo();
+  const r = Number(btn.parentElement.querySelector("input").value), c = getViewportCenterWorld(); pushUndo();
   const obj = deg === 360
-    ? { id: uid(), kind: "shape", shapeType: "circle", x: 800 - r, y: 450 - r, w: r * 2, h: r * 2, color: APP.penColor, size: 3, extra: "radius" }
-    : { id: uid(), kind: "stroke", penStyle: "marker", color: APP.penColor, size: 3, points: Array.from({ length: 30 }, (_, i) => ({ x: 800 + Math.cos((i / 29) * 2.1) * r, y: 450 - Math.sin((i / 29) * 2.1) * r })) };
+    ? { id: uid(), kind: "shape", shapeType: "circle", x: c.x - r, y: c.y - r, w: r * 2, h: r * 2, color: APP.penColor, size: 3, extra: "radius" }
+    : { id: uid(), kind: "stroke", penStyle: "marker", color: APP.penColor, size: 3, points: Array.from({ length: 30 }, (_, i) => ({ x: c.x + Math.cos((i / 29) * 2.1) * r, y: c.y - Math.sin((i / 29) * 2.1) * r })) };
   pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); render();
 }
 function plotMathFunc(btn) {
   try {
-    const fn = new Function("x", `return ${btn.previousElementSibling.value};`), pts = [];
-    for (let x = -280; x <= 280; x += 6) { const y = fn(x / 30); if (isFinite(y)) pts.push({ x: 800 + x, y: 450 - y }); }
+    const fn = new Function("x", `return ${btn.previousElementSibling.value};`), c = getViewportCenterWorld(), pts = [];
+    for (let x = -280; x <= 280; x += 6) { const y = fn(x / 30); if (isFinite(y)) pts.push({ x: c.x + x, y: c.y - y }); }
     pushUndo();
     [
-      { id: uid(), kind: "shape", shapeType: "arrow", x: 480, y: 450, w: 640, h: 0, color: "#94a3b8", size: 2 },
-      { id: uid(), kind: "shape", shapeType: "arrow", x: 800, y: 740, w: 0, h: -580, color: "#94a3b8", size: 2 },
+      { id: uid(), kind: "shape", shapeType: "arrow", x: c.x - 320, y: c.y, w: 640, h: 0, color: "#94a3b8", size: 2 },
+      { id: uid(), kind: "shape", shapeType: "arrow", x: c.x, y: c.y + 290, w: 0, h: -580, color: "#94a3b8", size: 2 },
       { id: uid(), kind: "stroke", penStyle: "marker", color: "#ef4444", size: 4, points: pts },
     ].forEach((o) => { pageNow().objects.push(o); emitBoard("add_object", { pageIndex: APP.currentPage, obj: o }); });
     render();
   } catch { showToast("Invalid math expression."); }
 }
 function stampFormula(btn) {
-  const obj = { id: uid(), kind: "text", x: 520, y: 380, text: btn.previousElementSibling.value, size: 44, color: APP.penColor, font: "Georgia", italic: true };
+  const c = getViewportCenterWorld();
+  const obj = { id: uid(), kind: "text", x: c.x - 120, y: c.y, text: btn.previousElementSibling.value, size: 44, color: APP.penColor, font: "Georgia", italic: true };
   pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); render();
 }
 function updateCircuit(el) {
@@ -1618,18 +1759,19 @@ function updateCircuit(el) {
   b.querySelector(".c-bulb").style.filter = on ? `drop-shadow(0 0 ${Math.min(28, Number(I) * 14)}px #fde047)` : "grayscale(1) opacity(0.3)";
 }
 function drawResultantForce(btn) {
-  const b = btn.closest(".widget-box");
+  const b = btn.closest(".widget-box"), c = getViewportCenterWorld();
   const [x1, y1] = b.querySelector(".v1").value.split(",").map(Number), [x2, y2] = b.querySelector(".v2").value.split(",").map(Number);
   pushUndo();
   [
-    { id: uid(), kind: "shape", shapeType: "arrow", x: 720, y: 460, w: x1, h: y1, color: "#3b82f6", size: 4 },
-    { id: uid(), kind: "shape", shapeType: "arrow", x: 720, y: 460, w: x2, h: y2, color: "#22c55e", size: 4 },
-    { id: uid(), kind: "shape", shapeType: "arrow", x: 720, y: 460, w: x1 + x2, h: y1 + y2, color: "#ef4444", size: 5 },
+    { id: uid(), kind: "shape", shapeType: "arrow", x: c.x, y: c.y, w: x1, h: y1, color: "#3b82f6", size: 4 },
+    { id: uid(), kind: "shape", shapeType: "arrow", x: c.x, y: c.y, w: x2, h: y2, color: "#22c55e", size: 4 },
+    { id: uid(), kind: "shape", shapeType: "arrow", x: c.x, y: c.y, w: x1 + x2, h: y1 + y2, color: "#ef4444", size: 5 },
   ].forEach((o) => { pageNow().objects.push(o); emitBoard("add_object", { pageIndex: APP.currentPage, obj: o }); });
   render();
 }
 function stampElement(sym, num) {
-  const obj = { id: uid(), kind: "text", x: 740, y: 420, text: `${num} ${sym}`, size: 48, banner: true };
+  const c = getViewportCenterWorld();
+  const obj = { id: uid(), kind: "text", x: c.x, y: c.y, text: `${num} ${sym}`, size: 48, banner: true };
   pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); render();
 }
 function drawBohr(sel) {
@@ -1658,17 +1800,25 @@ function renderChemLab(el) {
   if (tilt > 42) { g.strokeStyle = col; g.lineWidth = 6; g.beginPath(); g.moveTo(125, 70); g.quadraticCurveTo(155, 110, 160, 165); g.stroke(); }
   if (b._flame) { g.fillStyle = "#f97316"; g.beginPath(); g.arc(95, 150, 10, 0, Math.PI * 2); g.fill(); }
 }
-function captureBoardSnip() { addImageObject(mainCanvas.toDataURL("image/png"), 100, 100, 480, 270); showToast("Snapshot inserted!"); }
+function captureBoardSnip() {
+  const c = getViewportCenterWorld();
+  addImageObject(mainCanvas.toDataURL("image/png"), c.x - 240, c.y - 135, 480, 270);
+  showToast("Snapshot inserted!");
+}
 
 /* ============================================================================
-   9. UNIVERSAL IMPORT / EXPORT, PAGE MANAGER, SPLIT-SCREEN & RECORDER
+   9. UNIVERSAL IMPORT, AUTO-FIT INFINITE EXPORT, PAGE MANAGER & RECORDER
    ============================================================================ */
 async function handleUniversalImport(e) {
   const file = e.target.files[0]; if (!file) return;
   const ext = file.name.split(".").pop().toLowerCase(); closePopups();
   if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) {
     const r = new FileReader();
-    r.onload = () => { addImageObject(r.result, 240, 100, 900, 560); APP.splitSlides.push(`<img src="${r.result}" />`); };
+    r.onload = () => {
+      const c = getViewportCenterWorld();
+      addImageObject(r.result, c.x - 450, c.y - 280, 900, 560);
+      APP.splitSlides.push(`<img src="${r.result}" />`);
+    };
     r.readAsDataURL(file);
   } else if (ext === "pdf") {
     showToast("Rendering PDF pages...");
@@ -1683,7 +1833,7 @@ async function handleUniversalImport(e) {
       newPages.push({ id: uid(), title: `${file.name} p.${i}`, group: "PDF", bgType: "image", bgValue: url, objects: [] });
     }
     APP.pages.push(...newPages); APP.currentPage = APP.pages.length - newPages.length;
-    emitBoard("replace_all_pages", { pages: APP.pages, current_page: APP.currentPage }); updatePageCounter(); render();
+    emitBoard("replace_all_pages", { pages: APP.pages, current_page: APP.currentPage }); updatePageCounter(); resetView();
   } else if (ext === "pptx" || ext === "ppt") {
     const fd = new FormData(); fd.append("file", file);
     const data = await (await fetch("/api/parse/pptx", { method: "POST", body: fd })).json();
@@ -1697,7 +1847,7 @@ async function handleUniversalImport(e) {
     });
     APP.currentPage = APP.pages.length - data.slides.length;
     emitBoard("replace_all_pages", { pages: APP.pages, current_page: APP.currentPage });
-    document.getElementById("pptBar").classList.remove("hidden"); updatePageCounter(); render();
+    document.getElementById("pptBar").classList.remove("hidden"); updatePageCounter(); resetView();
   } else if (ext === "docx") {
     const fd = new FormData(); fd.append("file", file);
     const data = await (await fetch("/api/parse/docx", { method: "POST", body: fd })).json();
@@ -1708,9 +1858,10 @@ async function handleUniversalImport(e) {
       APP.splitSlides.push(`<div style="text-align:left;white-space:pre-wrap">${escapeHtml(txt)}</div>`);
     });
     APP.currentPage = APP.pages.length - data.pages.length;
-    emitBoard("replace_all_pages", { pages: APP.pages, current_page: APP.currentPage }); updatePageCounter(); render();
+    emitBoard("replace_all_pages", { pages: APP.pages, current_page: APP.currentPage }); updatePageCounter(); resetView();
   } else if (ext === "txt") {
-    const obj = { id: uid(), kind: "text", x: 100, y: 120, text: (await file.text()).slice(0, 1200), size: 28, color: APP.penColor };
+    const c = getViewportCenterWorld();
+    const obj = { id: uid(), kind: "text", x: c.x - 250, y: c.y - 120, text: (await file.text()).slice(0, 1200), size: 28, color: APP.penColor };
     pageNow().objects.push(obj); emitBoard("add_object", { pageIndex: APP.currentPage, obj }); render();
   } else if (["mp4", "webm", "mp3", "wav"].includes(ext)) {
     const url = URL.createObjectURL(file), w = document.createElement("div");
@@ -1727,12 +1878,38 @@ function addImageObject(src, x, y, w, h) {
 }
 function closePPTMode() { document.getElementById("pptBar").classList.add("hidden"); }
 
-function renderAllPagesToDataURLs() {
-  const prev = APP.currentPage, imgs = [];
-  for (let i = 0; i < APP.pages.length; i++) { APP.currentPage = i; render(); imgs.push(mainCanvas.toDataURL("image/png")); }
-  APP.currentPage = prev; render(); return imgs;
+// Auto-Fit Infinite Board Snapshot per Page (captures all strokes even far outside initial view!)
+function renderPageForExport(page) {
+  const exp = document.createElement("canvas"); exp.width = 1600; exp.height = 900;
+  const eg = exp.getContext("2d");
+  const ink = document.createElement("canvas"); ink.width = 1600; ink.height = 900;
+  const ig = ink.getContext("2d");
+
+  let minX = 0, minY = 0, maxX = 1600, maxY = 900;
+  page.objects.filter((o) => o.kind !== "erase").forEach((o) => {
+    const b = getBounds(o);
+    minX = Math.min(minX, b.x - 40); minY = Math.min(minY, b.y - 40);
+    maxX = Math.max(maxX, b.x + b.w + 40); maxY = Math.max(maxY, b.y + b.h + 40);
+  });
+  const bw = maxX - minX, bh = maxY - minY;
+  const scale = Math.min(1600 / bw, 900 / bh);
+  const ox = (1600 - bw * scale) / 2 - minX * scale;
+  const oy = (900 - bh * scale) / 2 - minY * scale;
+
+  eg.fillStyle = page.bgType === "solid" ? (page.bgValue === "#86b94c" ? "#1f3d2f" : page.bgValue) : "#131c2b";
+  eg.fillRect(0, 0, 1600, 900);
+  if (page.bgType === "image") {
+    const img = getCachedImg(page.bgValue);
+    if (img.complete) eg.drawImage(img, ox, oy, 1600 * scale, 900 * scale);
+  }
+
+  ig.setTransform(scale, 0, 0, scale, ox, oy);
+  page.objects.forEach((o) => (o.kind === "erase" ? drawErasePath(ig, o) : drawObject(ig, o)));
+  eg.drawImage(ink, 0, 0);
+  return exp.toDataURL("image/png");
 }
-function exportCurrentPNG() { const a = document.createElement("a"); a.href = mainCanvas.toDataURL("image/png"); a.download = `Board_P${APP.currentPage + 1}.png`; a.click(); closePopups(); }
+function renderAllPagesToDataURLs() { return APP.pages.map((p) => renderPageForExport(p)); }
+function exportCurrentPNG() { const a = document.createElement("a"); a.href = renderPageForExport(pageNow()); a.download = `Board_P${APP.currentPage + 1}.png`; a.click(); closePopups(); }
 function exportAllPDF() {
   if (!window.jspdf) return;
   const { jsPDF } = window.jspdf, pdf = new jsPDF({ orientation: "landscape", unit: "px", format: [1600, 900] });
@@ -1748,15 +1925,15 @@ async function exportOffice(fmt) {
 function saveProjectFile() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({ version: 3, pages: APP.pages })], { type: "application/json" })); a.download = `Board_${APP.pin}.enb.json`; a.click(); closePopups(); }
 function handleOpenProject(e) {
   const f = e.target.files[0]; if (!f) return;
-  f.text().then((t) => { const d = JSON.parse(t); if (d.pages?.length) { APP.pages = d.pages; APP.currentPage = 0; emitBoard("replace_all_pages", { pages: APP.pages, current_page: 0 }); updatePageCounter(); render(); } });
+  f.text().then((t) => { const d = JSON.parse(t); if (d.pages?.length) { APP.pages = d.pages; APP.currentPage = 0; emitBoard("replace_all_pages", { pages: APP.pages, current_page: 0 }); updatePageCounter(); resetView(); } });
 }
-function newBlankBoard() { APP.pages = [{ id: uid(), title: "Page 1", group: "Default", bgType: "solid", bgValue: "#1f3d2f", objects: [] }]; APP.currentPage = 0; emitBoard("replace_all_pages", { pages: APP.pages, current_page: 0 }); updatePageCounter(); render(); closePopups(); }
+function newBlankBoard() { APP.pages = [{ id: uid(), title: "Page 1", group: "Default", bgType: "solid", bgValue: "#1f3d2f", objects: [] }]; APP.currentPage = 0; emitBoard("replace_all_pages", { pages: APP.pages, current_page: 0 }); updatePageCounter(); resetView(); closePopups(); }
 function saveLocalRecovery() { try { localStorage.setItem("noteboard_autosave", JSON.stringify(APP.pages)); } catch {} }
-function restoreLocalRecovery() { const r = localStorage.getItem("noteboard_autosave"); if (!r) return showToast("No backup found"); APP.pages = JSON.parse(r); APP.currentPage = 0; emitBoard("replace_all_pages", { pages: APP.pages, current_page: 0 }); updatePageCounter(); render(); closePopups(); }
+function restoreLocalRecovery() { const r = localStorage.getItem("noteboard_autosave"); if (!r) return showToast("No backup found"); APP.pages = JSON.parse(r); APP.currentPage = 0; emitBoard("replace_all_pages", { pages: APP.pages, current_page: 0 }); updatePageCounter(); resetView(); closePopups(); }
 
 function addPage() {
   const np = { id: uid(), title: `Page ${APP.pages.length + 1}`, group: pageNow().group || "Default", bgType: pageNow().bgType, bgValue: pageNow().bgValue, objects: [] };
-  APP.pages.splice(APP.currentPage + 1, 0, np); APP.currentPage++; emitBoard("add_page", { index: APP.currentPage, page: np }); updatePageCounter(); render();
+  APP.pages.splice(APP.currentPage + 1, 0, np); APP.currentPage++; emitBoard("add_page", { index: APP.currentPage, page: np }); updatePageCounter(); resetView();
 }
 function duplicateCurrentPage() {
   const cp = JSON.parse(JSON.stringify(pageNow())); cp.id = uid(); cp.title += " (Copy)";
@@ -1797,10 +1974,11 @@ function deletePage(i) {
 }
 
 function toggleRoamMap(show) { document.getElementById("roamMiniMap").classList.toggle("hidden", !show); }
-function setZoom(v) { APP.zoom = Number(v) / 100; document.getElementById("zoomPct").textContent = `${v}%`; document.getElementById("zoomSlider").value = v; render(); }
-function resetView() { APP.panX = 0; APP.panY = 0; setZoom(100); }
-
-function toggleSplitScreen() { document.getElementById("splitLeftPane").classList.toggle("hidden"); updateSplitViewer(); }
+function toggleSplitScreen() {
+  document.getElementById("splitLeftPane").classList.toggle("hidden");
+  updateSplitViewer();
+  setTimeout(resizeCanvases, 30);
+}
 function splitPrev() { if (APP.splitIdx > 0) { APP.splitIdx--; updateSplitViewer(); } }
 function splitNext() { if (APP.splitIdx < APP.splitSlides.length - 1) { APP.splitIdx++; updateSplitViewer(); } }
 function updateSplitViewer() {
@@ -1842,15 +2020,22 @@ async function toggleLectureRecord() {
 
 window.addEventListener("keydown", (e) => {
   if (!APP.pin || ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
-  if (e.ctrlKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+  if (e.code === "Space") { e.preventDefault(); APP.spaceDown = true; mainCanvas.style.cursor = "grab"; }
+  else if (e.ctrlKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
   else if (e.ctrlKey && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
   else if (e.altKey && e.key.toLowerCase() === "p") setTool("pen");
   else if (e.altKey && e.key.toLowerCase() === "e") setTool("eraser");
   else if (e.altKey && e.key.toLowerCase() === "s") setTool("select");
   else if (e.altKey && e.key.toLowerCase() === "m") setTool("roam");
+  else if (e.key === "=" || e.key === "+") zoomStep(0.15);
+  else if (e.key === "-") zoomStep(-0.15);
+  else if (e.key === "0") resetView();
   else if (e.key === "ArrowLeft") prevPage();
   else if (e.key === "ArrowRight") nextPage();
   else if (e.key === "Delete" && APP.selectedId) objAction("delete");
+});
+window.addEventListener("keyup", (e) => {
+  if (e.code === "Space") { APP.spaceDown = false; mainCanvas.style.cursor = APP.tool === "roam" ? "grab" : "crosshair"; }
 });
 
 function uid() { return Math.random().toString(36).slice(2, 10); }

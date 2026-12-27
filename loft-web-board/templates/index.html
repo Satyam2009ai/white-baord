@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>NoteBoard Pro — Instant Interactive Whiteboard</title>
+  <title>NoteBoard Pro — Infinite Interactive Whiteboard</title>
   <link rel="stylesheet" href="/static/style.css" />
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -15,9 +15,9 @@
   <div id="landingScreen" class="landing-screen">
     <canvas id="bgNeuronCanvas"></canvas>
     <div class="landing-card">
-      <div class="brand-badge">LOFT NOTE WEB EDITION</div>
+      <div class="brand-badge">LOFT NOTE INFINITE EDITION</div>
       <h1>NoteBoard <span>Pro</span></h1>
-      <p class="subtitle">Zero setup. Click start to teach, draw, import PDF/PPT/DOCX, and sync with your phone in real time.</p>
+      <p class="subtitle">Zero setup. Infinite canvas, AI auto-shapes, PDF/PPT/DOCX import, and instant 4-digit PIN phone sync.</p>
 
       <input type="text" id="teacherNameInput" class="clean-input" placeholder="Your Name / Subject (Optional)" maxlength="28" />
       <button id="btnLetsStart" class="btn-start-main">Let's Start →</button>
@@ -31,7 +31,7 @@
       <div id="landingError" class="error-text"></div>
     </div>
 
-    <button id="hiddenAdminDot" class="hidden-admin-dot" title="v3.6"></button>
+    <button id="hiddenAdminDot" class="hidden-admin-dot" title="v4.0"></button>
   </div>
 
   <!-- ================= HIDDEN ADMIN LOGIN MODAL ================= -->
@@ -98,14 +98,15 @@
       <button onclick="exitToAdminDashboard()">← Exit to Admin Panel</button>
     </div>
 
-    <!-- TOP-RIGHT HUD -->
+    <!-- TOP-RIGHT HUD (AI AUTO-SHAPE TOGGLE + SPLIT + REC + CLOCK) -->
     <div class="top-right-hud">
+      <button class="hud-btn ai-btn active" id="btnAiShapeHud" onclick="toggleAiAutoShape()" title="AI Auto-Shape Prediction (Circle, Line, Triangle, Rect)">✨ AI Shape: ON</button>
       <button class="hud-btn" id="btnSplitScreen" onclick="toggleSplitScreen()" title="Split-Screen Dual Board">◫ Split</button>
       <button class="hud-btn" id="btnRecord" onclick="toggleLectureRecord()" title="Record Lecture Video + Voice">⏺ Rec</button>
       <span id="liveClock" class="live-clock">00:00</span>
     </div>
 
-    <!-- CLEAN COLLAPSIBLE LEFT CIRCLE MENU (TAP TO SHOW / HIDE) -->
+    <!-- COLLAPSIBLE LEFT CIRCLE BUTTON -->
     <div class="left-fab-wrap">
       <button id="leftFabCircle" class="left-fab-circle" onclick="toggleLeftCircleMenu()" title="Board Mode">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -123,7 +124,7 @@
       </div>
     </div>
 
-    <!-- MAIN STAGE -->
+    <!-- MAIN STAGE (TRUE INFINITE VIEWPORT) -->
     <div id="stageContainer" class="stage-container">
       <div id="splitLeftPane" class="split-left-pane hidden">
         <div class="split-header">
@@ -140,8 +141,8 @@
 
       <div id="canvasViewport" class="canvas-viewport">
         <video id="desktopShareVideo" class="desktop-share-video hidden" autoplay muted playsinline></video>
-        <canvas id="mainCanvas" width="1600" height="900"></canvas>
-        <canvas id="overlayCanvas" width="1600" height="900"></canvas>
+        <canvas id="mainCanvas"></canvas>
+        <canvas id="overlayCanvas"></canvas>
         <div id="cursorsLayer" class="cursors-layer"></div>
 
         <!-- Selection Context Bar -->
@@ -161,14 +162,11 @@
 
         <div id="widgetsLayer" class="widgets-layer"></div>
 
-        <!-- Roaming Mini-Map -->
-        <div id="roamMiniMap" class="roam-minimap hidden">
-          <div class="roam-head"><span>Roaming</span><span id="zoomPct">100%</span></div>
-          <input type="range" id="zoomSlider" min="50" max="300" value="100" oninput="setZoom(this.value)" />
-          <div class="roam-btns">
-            <button onclick="resetView()">100%</button>
-            <button onclick="toggleRoamMap(false)">✕</button>
-          </div>
+        <!-- Always-Handy Floating Zoom Pill (Zoom Out / Reset 100% / Zoom In / Fit) -->
+        <div class="zoom-pill" id="zoomPill">
+          <button onclick="zoomBy(0.85)" title="Zoom Out (−)">−</button>
+          <button class="zoom-val" id="zoomPillVal" onclick="resetView()" title="Reset Zoom & Center">100%</button>
+          <button onclick="zoomBy(1.18)" title="Zoom In (+)">+</button>
         </div>
       </div>
     </div>
@@ -188,7 +186,7 @@
       <button class="dock-btn" data-tool="eraser" onclick="onEraserBtnClick()" title="Precision Eraser (Alt+E)">🧽<span>Eraser</span></button>
       <button class="dock-btn" data-tool="shape" onclick="onShapeBtnClick()" title="2D & 3D Shapes">⬡<span>Shape</span></button>
       <button class="dock-btn" data-tool="text" onclick="onTextBtnClick()" title="Text & Ink-to-Text">T<span>Text</span></button>
-      <button class="dock-btn" data-tool="roam" onclick="setTool('roam')" title="Roam / Pan & Zoom">✋<span>Roam</span></button>
+      <button class="dock-btn" data-tool="roam" onclick="setTool('roam')" title="Drag Infinite Canvas (Space+Drag or 2 Fingers)">✋<span>Pan</span></button>
       <button class="dock-btn" onclick="undo()" title="Undo (Ctrl+Z)">↶<span>Undo</span></button>
       <button class="dock-btn" onclick="redo()" title="Redo (Ctrl+Y)">↷<span>Redo</span></button>
     </div>
@@ -217,15 +215,21 @@
       </div>
     </div>
 
-    <!-- ================= UPGRADED PEN & INK PANEL (ACTUAL PEN SVGs + CIRCLE PALETTE + INTENSITY) ================= -->
+    <!-- ================= PEN & INK PANEL (SVG PENS + AI AUTO-SHAPE + CIRCLE PALETTE) ================= -->
     <div id="penPanel" class="floating-panel tool-panel hidden">
       <div class="panel-title">
         <span>Pen & Ink</span>
         <div class="pen-live-preview"><span id="penPreviewDot"></span></div>
         <button onclick="closePopups()">✕</button>
       </div>
-      <!-- Real Illustrated Pen Shapes (No Text Labels) -->
       <div class="pen-svg-grid" id="penSvgGrid"></div>
+
+      <div class="ai-toggle-row">
+        <label class="ai-switch-label">
+          <input type="checkbox" id="aiShapeCheck" checked onchange="setAiAutoShape(this.checked)" />
+          <span>✨ AI Auto-Shape (Circle, Line, Triangle, Rect)</span>
+        </label>
+      </div>
 
       <div class="slider-group">
         <div class="slider-row">
@@ -245,11 +249,11 @@
       <div class="circle-palette" id="penPalette"></div>
     </div>
 
-    <!-- ================= UPGRADED ERASER PANEL (PARTIAL PIXEL ERASER) ================= -->
+    <!-- ================= ERASER PANEL ================= -->
     <div id="eraserPanel" class="floating-panel tool-panel hidden">
       <div class="panel-title"><span>Eraser</span><button onclick="closePopups()">✕</button></div>
       <div class="eraser-svg-row">
-        <button class="icon-card active" data-er="precision" onclick="setEraserMode('precision')" title="Precision Partial Eraser (Erases only touched area)">
+        <button class="icon-card active" data-er="precision" onclick="setEraserMode('precision')" title="Precision Partial Eraser">
           <svg viewBox="0 0 40 40" width="32" height="32"><rect x="7" y="14" width="24" height="13" rx="3" transform="rotate(-30 20 20)" fill="#f472b6" stroke="#fff" stroke-width="1.8"/><rect x="19" y="14" width="12" height="13" rx="2" transform="rotate(-30 20 20)" fill="#e2e8f0"/></svg>
         </button>
         <button class="icon-card" data-er="area" onclick="setEraserMode('area')" title="Box Area Eraser">
@@ -261,7 +265,7 @@
       </div>
       <div class="slider-row">
         <label>Eraser Size <b id="eraserSizeLbl">26</b>px</label>
-        <input type="range" min="8" max="90" value="26" oninput="setEraserSize(this.value)" />
+        <input type="range" min="8" max="100" value="26" oninput="setEraserSize(this.value)" />
       </div>
       <div class="slide-clear-wrap">
         <label>Slide to Clear Full Page →</label>
@@ -269,10 +273,10 @@
       </div>
     </div>
 
-    <!-- ================= UPGRADED SHAPES & 3D PANEL (28+ PURE SVG SHAPES) ================= -->
+    <!-- ================= SHAPES & 3D PANEL ================= -->
     <div id="shapePanel" class="floating-panel tool-panel wide hidden">
       <div class="panel-title"><span>Shapes & 3D Geometry</span><button onclick="closePopups()">✕</button></div>
-      <div class="sub-label">2D Planar & Smart</div>
+      <div class="sub-label">2D Planar & AI Smart</div>
       <div class="shape-svg-grid" id="shape2dGrid"></div>
       <div class="sub-label">Lines & Vectors</div>
       <div class="shape-svg-grid" id="shapeLineGrid"></div>
@@ -305,7 +309,7 @@
       </div>
     </div>
 
-    <!-- ================= TREASURE CHEST (VISUAL THUMBNAILS & SVG ICONS) ================= -->
+    <!-- ================= TREASURE CHEST ================= -->
     <div id="treasureChest" class="floating-panel chest-panel hidden">
       <div class="chest-tabs">
         <button class="active" onclick="showChestTab('bg', this)" title="Eye-Care Backgrounds">🎨</button>
